@@ -147,9 +147,23 @@ jobs:
           path: release_assets
           merge-multiple: true
 
+      # Check via env (GitHub Actions disallows `secrets.*` directly inside step `if:`)
+      - name: Check if SignPath signing secrets are configured
+        id: signpath_cfg
+        env:
+          SP_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SP_ORG: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          SP_PROJ: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+        run: |
+          if [ -n "$SP_TOKEN" ] && [ -n "$SP_ORG" ] && [ -n "$SP_PROJ" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # Automatically Authenticode-signs the Windows .exe once SignPath Foundation secrets are added to Repo Settings
       - name: Sign Windows .exe via SignPath Foundation (Free OSS)
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' && secrets.SIGNPATH_PROJECT_SLUG != '' }}
+        if: steps.signpath_cfg.outputs.enabled == 'true'
         uses: signpath/github-action-submit-signing-request@v1
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
