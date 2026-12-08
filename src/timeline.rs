@@ -56,6 +56,27 @@ pub struct TimelineState {
 }
 
 impl TimelineState {
+    pub fn new_empty() -> Self {
+        Self {
+            clips: Vec::new(),
+            overlays: Vec::new(),
+            selected_ids: Vec::new(),
+            playhead_secs: 0.0,
+            in_point: 0.0,
+            out_point: 0.0,
+            zoom: 1.0,
+            view_start_secs: 0.0,
+            next_id: 1,
+            next_group_id: 1,
+            undo_stack: Vec::with_capacity(MAX_UNDO_HISTORY),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.clips.is_empty()
+    }
+
+    #[cfg(test)]
     pub fn new_demo() -> Self {
         // Default 45-second timeline so -30s, -10s, +10s, +30s buttons are immediately testable!
         let clips = vec![
@@ -196,7 +217,23 @@ impl TimelineState {
     }
 
     pub fn total_duration(&self) -> f64 {
+        if self.clips.is_empty() {
+            return 0.0;
+        }
         self.clips.iter().map(|c| c.duration()).sum::<f64>().max(0.5)
+    }
+
+    /// Generates clean adaptive second / minute labels (`0s`, `15s`, `01:00`, `15:00`) for the timeline ruler.
+    pub fn ruler_time_labels(&self, count: usize) -> Vec<String> {
+        let vis = self.visible_duration();
+        let n = count.max(2);
+        (0..n)
+            .map(|i| {
+                let frac = (i as f64) / ((n - 1) as f64);
+                let t = (self.view_start_secs + frac * vis).max(0.0);
+                format_ruler_time(t, vis)
+            })
+            .collect()
     }
 
     fn push_undo(&mut self) {
@@ -469,6 +506,24 @@ impl TimelineState {
         self.out_point = total;
         self.in_point = self.in_point.min((total - 0.1).max(0.0));
         true
+    }
+}
+
+fn format_ruler_time(secs: f64, visible_span: f64) -> String {
+    if visible_span < 12.0 {
+        format!("{:.1}s", secs)
+    } else if secs < 60.0 && visible_span < 90.0 {
+        format!("{}s", secs.round() as u64)
+    } else {
+        let s = secs.round() as u64;
+        let hrs = s / 3600;
+        let mins = (s / 60) % 60;
+        let rem = s % 60;
+        if hrs > 0 {
+            format!("{:02}:{:02}:{:02}", hrs, mins, rem)
+        } else {
+            format!("{:02}:{:02}", mins, rem)
+        }
     }
 }
 

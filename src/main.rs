@@ -14,16 +14,16 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use gpui::{
     actions, canvas, div, fill, img, point, prelude::*, px, quad, rgb, rgba, size, svg, App,
-    Application, AssetSource, Bounds, Context, ExternalPaths, FocusHandle, Image, KeyBinding,
-    Menu, MenuItem, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
-    PathPromptOptions, Pixels, ScrollWheelEvent, SharedString, TitlebarOptions, Window,
+    Application, AssetSource, Bounds, Context, ExternalPaths, FocusHandle, Image, ImageFormat,
+    KeyBinding, Menu, MenuItem, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ObjectFit, PathPromptOptions, Pixels, ScrollWheelEvent, SharedString, TitlebarOptions, Window,
     WindowBounds, WindowOptions,
 };
 
 use crate::media::{
-    cleanup_cache_dir, export_trim, extract_frame_png_bytes, format_bytes, format_clock,
+    cleanup_cache_dir, export_trim, extract_frame_bytes, format_bytes, format_clock,
     generate_demo_mov, gpu_backend_label, probe_video, AudioPreviewPlayer, BoundedFrameCache,
-    ExportPreset, ExportReceipt, MediaProbe,
+    ExportPreset, ExportReceipt, LiveVideoStream, MediaProbe,
 };
 use crate::timeline::TimelineState;
 use crate::updater::{
@@ -107,9 +107,11 @@ struct SkiveEditor {
     timeline: TimelineState,
     loaded_media: Option<MediaProbe>,
 
-    // Bounded GPU/RAM frame cache + coalesced async extractor (prevents memory leaks & process storms)
+    // Bounded GPU/RAM frame cache + continuous live video streamer (strict zero-leak VRAM cap)
     frame_cache: BoundedFrameCache,
     current_frame_image: Option<Arc<Image>>,
+    live_stream_frame: Option<Arc<Image>>,
+    video_stream: LiveVideoStream,
     last_requested_bucket: Option<i64>,
     frame_extract_in_flight: bool,
     queued_scrub_bucket: Option<(i64, f64)>,
@@ -152,10 +154,12 @@ impl SkiveEditor {
             focus_handle,
             drawer_open: true,
             drawer_tab: DrawerTab::Media,
-            timeline: TimelineState::new_demo(),
+            timeline: TimelineState::new_empty(),
             loaded_media: None,
             frame_cache: BoundedFrameCache::new(),
             current_frame_image: None,
+            live_stream_frame: None,
+            video_stream: LiveVideoStream::new(),
             last_requested_bucket: None,
             frame_extract_in_flight: false,
             queued_scrub_bucket: None,
@@ -173,7 +177,7 @@ impl SkiveEditor {
             timeline_bounds: Rc::new(Cell::new(Bounds::default())),
             export_preset: ExportPreset::LosslessFast,
             is_busy: false,
-            status_text: "Ready • Drop a video or click 'Load Test Video'".into(),
+            status_text: "Drop a video file anywhere to start editing".into(),
             last_export: None,
             available_update: None,
             is_updating: false,
@@ -294,23 +298,53 @@ impl SkiveEditor {
         }
     }
 
+    fn sync_video_stream(&mut self) {
+        if !self.is_playing {
+            self.video_stream.stop();
+            return;
+        }
+        if let Some(media) = &self.loaded_media {
+            let src_t = self
+                .timeline
+                .timeline_to_source(self.timeline.playhead_secs)
+                .map(|(_, _, t)| t)
+                .unwrap_or(self.timeline.playhead_secs);
+            self.video_stream
+                .start(&media.path, src_t, self.playback_rate);
+        }
+    }
+
     fn toggle_playback(&mut self, cx: &mut Context<Self>) {
+        if self.timeline.is_empty() {
+            self.status_text = "Drop or open a video first to play".into();
+            cx.notify();
+            return;
+        }
         self.is_playing = !self.is_playing;
         self.last_tick = Instant::now();
         if self.is_playing && self.timeline.playhead_secs >= self.timeline.total_duration() - 0.05 {
             self.timeline.playhead_secs = 0.0;
         }
         self.sync_audio_playback();
+        self.sync_video_stream();
+        if !self.is_playing {
+            self.request_frame_if_needed(cx);
+        }
         cx.notify();
     }
 
     fn skip_seconds(&mut self, delta: f64, cx: &mut Context<Self>) {
+        if self.timeline.is_empty() {
+            return;
+        }
         self.timeline.seek_relative(delta);
         self.timeline.ensure_playhead_visible();
         if self.is_playing {
             self.sync_audio_playback();
+            self.sync_video_stream();
+        } else {
+            self.request_frame_if_needed(cx);
         }
-        self.request_frame_if_needed(cx);
         let sign = if delta > 0.0 { "+" } else { "" };
         self.status_text = format!(
             "Jumped {sign}{delta:.0}s → {}",
@@ -369,8 +403,9 @@ impl SkiveEditor {
     fn load_video_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.is_playing = false;
         self.audio_player.stop();
+        self.video_stream.stop();
         self.is_busy = true;
-        self.status_text = "Loading video…".into();
+        self.status_text = "Importing video…".into();
         cx.notify();
 
         let bg = cx.background_executor().clone();
@@ -378,37 +413,41 @@ impl SkiveEditor {
             let probe_res = bg
                 .spawn(async move {
                     let info = probe_video(&path)?;
-                    let first_png = extract_frame_png_bytes(&info.path, 0.0).ok();
-                    Ok::<(MediaProbe, Option<Vec<u8>>), anyhow::Error>((info, first_png))
+                    let first_frame = extract_frame_bytes(&info.path, 0.2).ok();
+                    Ok::<(MediaProbe, Option<(ImageFormat, Vec<u8>)>), anyhow::Error>((
+                        info,
+                        first_frame,
+                    ))
                 })
                 .await;
 
             let _ = this.update(cx, |editor, cx| {
                 editor.is_busy = false;
-                // Deterministically free all previous GPU frame textures before loading new video!
                 editor.frame_cache.clear(cx);
+                if let Some(old_live) = editor.live_stream_frame.take() {
+                    old_live.remove_asset(cx);
+                }
                 editor.current_frame_image = None;
                 editor.last_requested_bucket = None;
                 editor.queued_scrub_bucket = None;
 
                 match probe_res {
-                    Ok((info, first_png)) => {
+                    Ok((info, first_frame)) => {
                         editor
                             .timeline
                             .load_single_source(&info.file_name, info.duration_secs);
-                        if let Some(bytes) = first_png {
-                            let img = editor.frame_cache.insert(0, bytes, cx);
+                        if let Some((fmt, bytes)) = first_frame {
+                            let img = editor.frame_cache.insert(0, fmt, bytes, cx);
                             editor.current_frame_image = Some(img);
                             editor.last_requested_bucket = Some(0);
                         }
                         editor.last_export = None;
                         editor.status_text = format!(
-                            "{} • {}×{} {:.0}fps ({}) • {}",
+                            "{} • {}×{} ({}) • {}",
                             info.file_name,
                             info.width,
                             info.height,
-                            info.fps,
-                            info.codec,
+                            format_clock(info.duration_secs),
                             format_bytes(info.file_size_bytes)
                         )
                         .into();
@@ -494,18 +533,18 @@ impl SkiveEditor {
 
         cx.spawn(async move |this, cx| {
             let res = bg
-                .spawn(async move { extract_frame_png_bytes(&path, source_t) })
+                .spawn(async move { extract_frame_bytes(&path, source_t) })
                 .await;
 
             let _ = this.update(cx, |editor, cx| {
                 editor.frame_extract_in_flight = false;
                 match res {
-                    Ok(png_bytes) => {
-                        let img = editor.frame_cache.insert(bucket, png_bytes, cx);
+                    Ok((fmt, bytes)) => {
+                        let img = editor.frame_cache.insert(bucket, fmt, bytes, cx);
                         editor.current_frame_image = Some(img);
                     }
                     Err(err) => {
-                        editor.status_text = format!("Preview frame note: {err}").into();
+                        editor.status_text = format!("Preview note: {err}").into();
                     }
                 }
                 // Drain coalesced latest scrub target if user kept dragging
@@ -610,9 +649,13 @@ impl SkiveEditor {
     }
 
     fn handle_timeline_mouse_down(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+        if self.timeline.is_empty() {
+            return;
+        }
         if self.is_playing {
             self.is_playing = false;
             self.audio_player.stop();
+            self.video_stream.stop();
         }
         let bounds = self.timeline_bounds.get();
         let Some(target_t) = self.window_x_to_timeline_time(ev.position.x) else {
@@ -1227,14 +1270,15 @@ impl SkiveEditor {
     fn render_preview_and_player(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let total = self.timeline.total_duration();
         let playhead = self.timeline.playhead_secs;
-        let progress = (playhead / total).clamp(0.0, 1.0) as f32;
-        let frame_img = self.current_frame_image.clone();
-
-        let (_, clip_accent) = self
-            .timeline
-            .timeline_to_source(playhead)
-            .map(|(_, c, _)| (c.id, c.accent_rgb))
-            .unwrap_or((1, 0xFF5A1F));
+        let active_frame = if self.is_playing {
+            self.live_stream_frame
+                .clone()
+                .or_else(|| self.current_frame_image.clone())
+        } else {
+            self.current_frame_image
+                .clone()
+                .or_else(|| self.live_stream_frame.clone())
+        };
 
         let vol_bounds_cell = self.volume_bar_bounds.clone();
         let eff_vol = if self.muted { 0.0 } else { self.volume };
@@ -1249,93 +1293,79 @@ impl SkiveEditor {
             .flex()
             .flex_col()
             .gap_3()
-            // 1. Video Canvas Screen
+            // 1. Video Monitor + Native GPUI External File Drag-and-Drop Target
             .child(
                 div()
+                    .id("video-preview-stage")
                     .flex_1()
                     .w_full()
                     .rounded(px(10.))
-                    .bg(rgb(0x111319))
+                    .bg(rgb(0x0F1117))
                     .border_1()
                     .border_color(rgb(0x212530))
+                    .drag_over::<ExternalPaths>(|style, _, _, _| {
+                        style
+                            .border_2()
+                            .border_color(rgb(0xFF5A1F))
+                            .bg(rgba(0xFF5A1F14))
+                    })
+                    .on_drop(cx.listener(|this, external: &ExternalPaths, _, cx| {
+                        if let Some(first) = external.paths().first() {
+                            this.load_video_path(first.clone(), cx);
+                        }
+                    }))
                     .overflow_hidden()
                     .relative()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when_some(frame_img.clone(), |el, img_arc| {
-                        el.child(img(img_arc).max_w_full().max_h_full())
+                    .when_some(active_frame.clone(), |el, img_arc| {
+                        el.child(img(img_arc).size_full().object_fit(ObjectFit::Contain))
                     })
-                    .when(frame_img.is_none(), |el| {
-                        el.child(
-                            canvas(
-                                move |bounds, _, _| bounds,
-                                move |bounds, _, window, _| {
-                                    let ox = bounds.origin.x;
-                                    let oy = bounds.origin.y;
-                                    let w = bounds.size.width;
-                                    let h = bounds.size.height;
-
-                                    let pad_x = w * 0.10;
-                                    let pad_y = h * 0.10;
-                                    let stage = Bounds {
-                                        origin: point(ox + pad_x, oy + pad_y),
-                                        size: size(w - pad_x * 2.0, h - pad_y * 2.0),
-                                    };
-                                    window.paint_quad(quad(
-                                        stage,
-                                        px(8.),
-                                        rgb(0x151821),
-                                        px(1.5),
-                                        rgb(clip_accent),
-                                        Default::default(),
-                                    ));
-
-                                    // Smooth 120Hz laser sweep inside preview screen
-                                    let sx = stage.origin.x + stage.size.width * progress;
-                                    let mut beam = PathBuilder::stroke(px(4.));
-                                    beam.move_to(point(
-                                        sx - px(36.),
-                                        stage.origin.y + stage.size.height - px(14.),
-                                    ));
-                                    beam.line_to(point(sx + px(36.), stage.origin.y + px(14.)));
-                                    if let Ok(path) = beam.build() {
-                                        window.paint_path(path, rgb(clip_accent));
-                                    }
-
-                                    // Minimal bottom progress bar inside stage
-                                    window.paint_quad(fill(
-                                        Bounds {
-                                            origin: point(
-                                                stage.origin.x + px(18.),
-                                                stage.origin.y + stage.size.height - px(10.),
-                                            ),
-                                            size: size(
-                                                (stage.size.width - px(36.)) * progress,
-                                                px(3.5),
-                                            ),
-                                        },
-                                        rgb(clip_accent),
-                                    ));
-                                },
+                    .when(active_frame.is_none() && self.loaded_media.is_none(), |el| {
+                        el.cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| this.prompt_open_video(cx)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(img("skive-logo.svg").size(px(48.)))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(0xE5E7EB))
+                                            .child("Drop a video here to preview & edit"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(0x6B7280))
+                                            .child("Supports MP4, MOV, MKV, WMV • Or click anywhere to browse"),
+                                    ),
                             )
-                            .size_full(),
-                        )
                     })
-                    .when(self.loaded_media.is_none(), |el| {
+                    .when(active_frame.is_none() && self.loaded_media.is_some(), |el| {
                         el.child(
                             div()
-                                .absolute()
-                                .bottom_3()
-                                .px_3()
-                                .py_1()
-                                .rounded(px(6.))
-                                .bg(rgba(0x0D0E12D9))
-                                .border_1()
-                                .border_color(rgb(0x252A38))
-                                .text_xs()
-                                .text_color(rgb(0x9CA3AF))
-                                .child("Drag & drop any .MP4 / .MOV / .MKV video here, or click Open"),
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    svg()
+                                        .path("icons/film.svg")
+                                        .size(px(28.))
+                                        .text_color(rgb(0xFF5A1F)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(0x9CA3AF))
+                                        .child("Decoding video frame…"),
+                                ),
                         )
                     })
                     .when(self.muted, |el| {
@@ -1585,6 +1615,9 @@ impl SkiveEditor {
                                         } else {
                                             0.5
                                         };
+                                        if this.is_playing {
+                                            this.sync_video_stream();
+                                        }
                                         cx.notify();
                                     }))
                                     .child(format!("{}x", self.playback_rate)),
@@ -1761,287 +1794,372 @@ impl SkiveEditor {
                             ),
                     ),
             )
-            // 2. Interactive 120Hz GPU Canvas Timeline (Zoom + Scroll Pan + Clip Drag-Drop Reorder + Grouping!)
-            .child(
+            // 2. Empty GPUI Drag-and-Drop Timeline Component (when 0 videos loaded) OR Seconds Ruler + 120Hz GPU Canvas
+            .child(if self.timeline.is_empty() {
                 div()
-                    .id("timeline-canvas-wrap")
                     .flex_1()
                     .w_full()
                     .px_4()
-                    .py_2p5()
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                            this.handle_timeline_mouse_down(ev, cx);
-                        }),
-                    )
-                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
-                        this.handle_timeline_mouse_move(ev, cx);
-                    }))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                            this.handle_timeline_mouse_up(cx);
-                        }),
-                    )
-                    .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _, cx| {
-                        this.handle_timeline_scroll(ev, cx);
-                    }))
+                    .py_3()
                     .child(
-                        canvas(
-                            move |bounds, _, _| {
-                                bounds_cell.set(bounds);
-                            },
-                            move |bounds, _, window, _| {
-                                let ox = bounds.origin.x;
-                                let oy = bounds.origin.y;
-                                let w = bounds.size.width;
-                                let h = bounds.size.height;
-
-                                window.paint_quad(quad(
-                                    bounds,
-                                    px(8.),
-                                    rgb(0x13161F),
-                                    px(1.),
-                                    rgb(0x212634),
-                                    Default::default(),
-                                ));
-
-                                let t_to_frac = |t: f64| -> f32 {
-                                    ((t - view_start) / vis_dur) as f32
-                                };
-
-                                // Time Ruler (top 22px, scales tick density with zoom!)
-                                let ruler_h = px(22.);
-                                window.paint_quad(fill(
-                                    Bounds {
-                                        origin: point(ox, oy + ruler_h),
-                                        size: size(w, px(1.)),
-                                    },
-                                    rgb(0x202533),
-                                ));
-                                let ticks = (36.0 * zoom_level.sqrt()).round() as usize;
-                                let ticks = ticks.clamp(36, 96);
-                                for i in 0..=ticks {
-                                    let frac = (i as f32) / (ticks as f32);
-                                    let tx = ox + w * frac;
-                                    let major = i % 6 == 0;
-                                    let th = if major { px(10.) } else { px(4.) };
-                                    window.paint_quad(fill(
-                                        Bounds {
-                                            origin: point(tx, oy + ruler_h - th),
-                                            size: size(px(1.), th),
-                                        },
-                                        if major { rgb(0x525A6E) } else { rgb(0x2B3040) },
-                                    ));
+                        div()
+                            .id("timeline-empty-dropzone")
+                            .size_full()
+                            .rounded(px(9.))
+                            .bg(rgb(0x11141C))
+                            .border_2()
+                            .border_dashed()
+                            .border_color(rgb(0x282F40))
+                            .cursor_pointer()
+                            .hover(|s| s.border_color(rgb(0xFF5A1F)).bg(rgb(0x151923)))
+                            .drag_over::<ExternalPaths>(|style, _, _, _| {
+                                style
+                                    .border_color(rgb(0xFF5A1F))
+                                    .bg(rgba(0xFF5A1F1A))
+                            })
+                            .on_drop(cx.listener(|this, external: &ExternalPaths, _, cx| {
+                                if let Some(first) = external.paths().first() {
+                                    this.load_video_path(first.clone(), cx);
                                 }
+                            }))
+                            .on_click(cx.listener(|this, _, _, cx| this.prompt_open_video(cx)))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .child(
+                                svg()
+                                    .path("icons/folder.svg")
+                                    .size(px(22.))
+                                    .text_color(rgb(0xFF5A1F)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xE5E7EB))
+                                    .child("Timeline is empty — drag & drop a video clip here"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x6B7280))
+                                    .child("Or click here to import MP4, MOV, MKV"),
+                            ),
+                    )
+                    .into_any_element()
+            } else {
+                let time_labels = self.timeline.ruler_time_labels(9);
+                div()
+                    .flex_1()
+                    .w_full()
+                    .px_4()
+                    .pt_1p5()
+                    .pb_2p5()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    // Adaptive Seconds / Minutes Ruler Labels (`0s`, `15s`, `01:00`, `15:00`)
+                    .child(
+                        div()
+                            .h(px(16.))
+                            .w_full()
+                            .px_1()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .children(time_labels.into_iter().map(|lbl| {
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x9CA3AF))
+                                    .child(lbl)
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("timeline-canvas-wrap")
+                            .flex_1()
+                            .w_full()
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                                    this.handle_timeline_mouse_down(ev, cx);
+                                }),
+                            )
+                            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                                this.handle_timeline_mouse_move(ev, cx);
+                            }))
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                                    this.handle_timeline_mouse_up(cx);
+                                }),
+                            )
+                            .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _, cx| {
+                                this.handle_timeline_scroll(ev, cx);
+                            }))
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        bounds_cell.set(bounds);
+                                    },
+                                    move |bounds, _, window, _| {
+                                        let ox = bounds.origin.x;
+                                        let oy = bounds.origin.y;
+                                        let w = bounds.size.width;
+                                        let h = bounds.size.height;
 
-                                let has_ov = !overlays.is_empty();
-                                let main_top = if has_ov { oy + px(60.) } else { oy + px(34.) };
-                                let main_h = if has_ov {
-                                    (h - px(74.)).max(px(44.))
-                                } else {
-                                    (h - px(48.)).max(px(62.))
-                                };
-
-                                // Optional Secondary Overlay Section Track
-                                if has_ov {
-                                    let ov_top = oy + px(28.);
-                                    let ov_h = px(24.);
-                                    for ov in &overlays {
-                                        let sf = t_to_frac(ov.start_secs).clamp(0.0, 1.0);
-                                        let ef = t_to_frac(ov.end_secs).clamp(0.0, 1.0);
-                                        if ef <= sf + 0.002 {
-                                            continue;
-                                        }
-                                        let bx = ox + w * sf;
-                                        let bw = (w * (ef - sf)).max(px(10.));
-                                        let mut bg_c = rgb(ov.accent_rgb);
-                                        bg_c.a = 0.28;
                                         window.paint_quad(quad(
-                                            Bounds {
-                                                origin: point(bx, ov_top),
-                                                size: size(bw, ov_h),
-                                            },
-                                            px(5.),
-                                            bg_c,
-                                            px(1.5),
-                                            if ov.group_id.is_some() {
-                                                rgb(0x10B981)
-                                            } else {
-                                                rgb(ov.accent_rgb)
-                                            },
+                                            bounds,
+                                            px(8.),
+                                            rgb(0x13161F),
+                                            px(1.),
+                                            rgb(0x212634),
                                             Default::default(),
                                         ));
-                                    }
-                                }
 
-                                // Main Video Section Clips (with Zoom Clipping + Drag-and-Drop Reorder Feedback!)
-                                let mut acc_t = 0.0;
-                                let mut group_spans: Vec<(u32, Pixels, Pixels)> = Vec::new();
-                                let mut drop_indicator_x: Option<Pixels> = None;
+                                        let t_to_frac = |t: f64| -> f32 {
+                                            ((t - view_start) / vis_dur) as f32
+                                        };
 
-                                for (idx, clip) in clips.iter().enumerate() {
-                                    let dur = clip.duration();
-                                    let clip_t0 = acc_t;
-                                    let clip_t1 = acc_t + dur;
-                                    acc_t = clip_t1;
-
-                                    let sf_raw = t_to_frac(clip_t0);
-                                    let ef_raw = t_to_frac(clip_t1);
-                                    if ef_raw <= 0.0 || sf_raw >= 1.0 {
-                                        continue;
-                                    }
-                                    let sf = sf_raw.clamp(0.0, 1.0);
-                                    let ef = ef_raw.clamp(0.0, 1.0);
-
-                                    let cx_start = ox + w * sf + px(2.);
-                                    let cw = (w * (ef - sf) - px(4.)).max(px(6.));
-                                    let is_sel = selected_ids.contains(&clip.id);
-                                    let is_dragged = drag_from == Some(idx) && drag_to.is_some();
-
-                                    if drag_to == Some(idx) && drag_from != Some(idx) {
-                                        drop_indicator_x = Some(cx_start - px(2.));
-                                    }
-
-                                    if let Some(gid) = clip.group_id {
-                                        if let Some(last) =
-                                            group_spans.iter_mut().find(|(g, _, _)| *g == gid)
-                                        {
-                                            last.2 = cx_start + cw;
-                                        } else {
-                                            group_spans.push((gid, cx_start, cx_start + cw));
-                                        }
-                                    }
-
-                                    let mut fill_col = rgb(clip.accent_rgb);
-                                    fill_col.a = if is_dragged {
-                                        0.42
-                                    } else if is_sel {
-                                        0.25
-                                    } else {
-                                        0.13
-                                    };
-                                    let border_col = if is_dragged {
-                                        rgb(0xFFFFFF)
-                                    } else if is_sel {
-                                        rgb(clip.accent_rgb)
-                                    } else {
-                                        rgb(0x2D3343)
-                                    };
-
-                                    window.paint_quad(quad(
-                                        Bounds {
-                                            origin: point(cx_start, main_top),
-                                            size: size(cw, main_h),
-                                        },
-                                        px(6.),
-                                        fill_col,
-                                        px(if is_sel || is_dragged { 2.0 } else { 1.0 }),
-                                        border_col,
-                                        Default::default(),
-                                    ));
-
-                                    // Scaled GPU waveform peaks (expand cleanly as you zoom in!)
-                                    let n_peaks = clip.peaks.len().max(1);
-                                    let avail_w = f32::from(cw) - 10.0;
-                                    if avail_w > 8.0 {
-                                        let step_px = (avail_w / (n_peaks as f32)).max(3.0);
-                                        let bars = ((avail_w / step_px).floor() as usize)
-                                            .clamp(1, n_peaks);
-                                        let mid_y = main_top + main_h * 0.55;
-                                        let max_amp = main_h * 0.36;
-                                        let mut w_col = rgb(clip.accent_rgb);
-                                        w_col.a = if is_sel { 0.85 } else { 0.45 };
-
-                                        for b in 0..bars {
-                                            let amp = clip.peaks[(b * n_peaks) / bars];
-                                            let bh = (max_amp * amp).max(px(2.));
-                                            let bx = cx_start + px(5.0 + (b as f32) * step_px);
+                                        // Ruler Tick Bar (top 18px)
+                                        let ruler_h = px(18.);
+                                        window.paint_quad(fill(
+                                            Bounds {
+                                                origin: point(ox, oy + ruler_h),
+                                                size: size(w, px(1.)),
+                                            },
+                                            rgb(0x202533),
+                                        ));
+                                        let ticks = (32.0 * zoom_level.sqrt()).round() as usize;
+                                        let ticks = ticks.clamp(32, 96);
+                                        for i in 0..=ticks {
+                                            let frac = (i as f32) / (ticks as f32);
+                                            let tx = ox + w * frac;
+                                            let major = i % 4 == 0;
+                                            let th = if major { px(9.) } else { px(4.) };
                                             window.paint_quad(fill(
                                                 Bounds {
-                                                    origin: point(bx, mid_y - bh * 0.5),
-                                                    size: size(px(1.8), bh),
+                                                    origin: point(tx, oy + ruler_h - th),
+                                                    size: size(px(1.), th),
                                                 },
-                                                w_col,
+                                                if major { rgb(0x6B7280) } else { rgb(0x2B3040) },
                                             ));
                                         }
-                                    }
-                                }
 
-                                // Unified Group Link Bracket Bar across grouped clips
-                                for (_gid, gx_start, gx_end) in group_spans {
-                                    let gw = (gx_end - gx_start).max(px(8.));
-                                    window.paint_quad(quad(
-                                        Bounds {
-                                            origin: point(gx_start, main_top - px(6.)),
-                                            size: size(gw, px(4.)),
-                                        },
-                                        px(2.),
-                                        rgb(0x10B981),
-                                        px(0.),
-                                        gpui::transparent_black(),
-                                        Default::default(),
-                                    ));
-                                }
+                                        let has_ov = !overlays.is_empty();
+                                        let main_top = if has_ov { oy + px(54.) } else { oy + px(28.) };
+                                        let main_h = if has_ov {
+                                            (h - px(66.)).max(px(40.))
+                                        } else {
+                                            (h - px(40.)).max(px(56.))
+                                        };
 
-                                // Glowing Drop Insertion Seam while dragging a clip!
-                                if let Some(dx) = drop_indicator_x {
-                                    window.paint_quad(fill(
-                                        Bounds {
-                                            origin: point(dx, main_top - px(4.)),
-                                            size: size(px(3.5), main_h + px(8.)),
-                                        },
-                                        rgb(0xFFFFFF),
-                                    ));
-                                }
+                                        // Optional Secondary Overlay Section Track
+                                        if has_ov {
+                                            let ov_top = oy + px(24.);
+                                            let ov_h = px(22.);
+                                            for ov in &overlays {
+                                                let sf = t_to_frac(ov.start_secs).clamp(0.0, 1.0);
+                                                let ef = t_to_frac(ov.end_secs).clamp(0.0, 1.0);
+                                                if ef <= sf + 0.002 {
+                                                    continue;
+                                                }
+                                                let bx = ox + w * sf;
+                                                let bw = (w * (ef - sf)).max(px(10.));
+                                                let mut bg_c = rgb(ov.accent_rgb);
+                                                bg_c.a = 0.28;
+                                                window.paint_quad(quad(
+                                                    Bounds {
+                                                        origin: point(bx, ov_top),
+                                                        size: size(bw, ov_h),
+                                                    },
+                                                    px(5.),
+                                                    bg_c,
+                                                    px(1.5),
+                                                    if ov.group_id.is_some() {
+                                                        rgb(0x10B981)
+                                                    } else {
+                                                        rgb(ov.accent_rgb)
+                                                    },
+                                                    Default::default(),
+                                                ));
+                                            }
+                                        }
 
-                                // Zoom Viewport Mini Scrollbar Indicator along bottom edge when zoomed in
-                                if zoom_level > 1.02 {
-                                    let sb_left = (view_start / total_dur).clamp(0.0, 1.0) as f32;
-                                    let sb_width = (vis_dur / total_dur).clamp(0.04, 1.0) as f32;
-                                    window.paint_quad(quad(
-                                        Bounds {
-                                            origin: point(ox + w * sb_left, oy + h - px(6.)),
-                                            size: size(w * sb_width, px(4.)),
-                                        },
-                                        px(2.),
-                                        rgb(0x3B4256),
-                                        px(0.),
-                                        gpui::transparent_black(),
-                                        Default::default(),
-                                    ));
-                                }
+                                        // Main Video Section Clips
+                                        let mut acc_t = 0.0;
+                                        let mut group_spans: Vec<(u32, Pixels, Pixels)> = Vec::new();
+                                        let mut drop_indicator_x: Option<Pixels> = None;
 
-                                // Laser-Amber Playhead (only painted if within visible zoomed window)
-                                let ph_frac = t_to_frac(playhead);
-                                if (-0.01..=1.01).contains(&ph_frac) {
-                                    let ph_x = ox + w * ph_frac.clamp(0.0, 1.0);
-                                    window.paint_quad(fill(
-                                        Bounds {
-                                            origin: point(ph_x - px(1.), oy),
-                                            size: size(px(2.), h),
-                                        },
-                                        rgb(0xFF5A1F),
-                                    ));
-                                    window.paint_quad(quad(
-                                        Bounds {
-                                            origin: point(ph_x - px(5.), oy),
-                                            size: size(px(10.), px(10.)),
-                                        },
-                                        px(3.),
-                                        rgb(0xFF5A1F),
-                                        px(0.),
-                                        gpui::transparent_black(),
-                                        Default::default(),
-                                    ));
-                                }
-                            },
-                        )
-                        .size_full(),
-                    ),
-            )
+                                        for (idx, clip) in clips.iter().enumerate() {
+                                            let dur = clip.duration();
+                                            let clip_t0 = acc_t;
+                                            let clip_t1 = acc_t + dur;
+                                            acc_t = clip_t1;
+
+                                            let sf_raw = t_to_frac(clip_t0);
+                                            let ef_raw = t_to_frac(clip_t1);
+                                            if ef_raw <= 0.0 || sf_raw >= 1.0 {
+                                                continue;
+                                            }
+                                            let sf = sf_raw.clamp(0.0, 1.0);
+                                            let ef = ef_raw.clamp(0.0, 1.0);
+
+                                            let cx_start = ox + w * sf + px(2.);
+                                            let cw = (w * (ef - sf) - px(4.)).max(px(6.));
+                                            let is_sel = selected_ids.contains(&clip.id);
+                                            let is_dragged =
+                                                drag_from == Some(idx) && drag_to.is_some();
+
+                                            if drag_to == Some(idx) && drag_from != Some(idx) {
+                                                drop_indicator_x = Some(cx_start - px(2.));
+                                            }
+
+                                            if let Some(gid) = clip.group_id {
+                                                if let Some(last) = group_spans
+                                                    .iter_mut()
+                                                    .find(|(g, _, _)| *g == gid)
+                                                {
+                                                    last.2 = cx_start + cw;
+                                                } else {
+                                                    group_spans.push((gid, cx_start, cx_start + cw));
+                                                }
+                                            }
+
+                                            let mut fill_col = rgb(clip.accent_rgb);
+                                            fill_col.a = if is_dragged {
+                                                0.42
+                                            } else if is_sel {
+                                                0.25
+                                            } else {
+                                                0.13
+                                            };
+                                            let border_col = if is_dragged {
+                                                rgb(0xFFFFFF)
+                                            } else if is_sel {
+                                                rgb(clip.accent_rgb)
+                                            } else {
+                                                rgb(0x2D3343)
+                                            };
+
+                                            window.paint_quad(quad(
+                                                Bounds {
+                                                    origin: point(cx_start, main_top),
+                                                    size: size(cw, main_h),
+                                                },
+                                                px(6.),
+                                                fill_col,
+                                                px(if is_sel || is_dragged { 2.0 } else { 1.0 }),
+                                                border_col,
+                                                Default::default(),
+                                            ));
+
+                                            let n_peaks = clip.peaks.len().max(1);
+                                            let avail_w = f32::from(cw) - 10.0;
+                                            if avail_w > 8.0 {
+                                                let step_px =
+                                                    (avail_w / (n_peaks as f32)).max(3.0);
+                                                let bars = ((avail_w / step_px).floor() as usize)
+                                                    .clamp(1, n_peaks);
+                                                let mid_y = main_top + main_h * 0.55;
+                                                let max_amp = main_h * 0.36;
+                                                let mut w_col = rgb(clip.accent_rgb);
+                                                w_col.a = if is_sel { 0.85 } else { 0.45 };
+
+                                                for b in 0..bars {
+                                                    let amp = clip.peaks[(b * n_peaks) / bars];
+                                                    let bh = (max_amp * amp).max(px(2.));
+                                                    let bx =
+                                                        cx_start + px(5.0 + (b as f32) * step_px);
+                                                    window.paint_quad(fill(
+                                                        Bounds {
+                                                            origin: point(bx, mid_y - bh * 0.5),
+                                                            size: size(px(1.8), bh),
+                                                        },
+                                                        w_col,
+                                                    ));
+                                                }
+                                            }
+                                        }
+
+                                        for (_gid, gx_start, gx_end) in group_spans {
+                                            let gw = (gx_end - gx_start).max(px(8.));
+                                            window.paint_quad(quad(
+                                                Bounds {
+                                                    origin: point(gx_start, main_top - px(6.)),
+                                                    size: size(gw, px(4.)),
+                                                },
+                                                px(2.),
+                                                rgb(0x10B981),
+                                                px(0.),
+                                                gpui::transparent_black(),
+                                                Default::default(),
+                                            ));
+                                        }
+
+                                        if let Some(dx) = drop_indicator_x {
+                                            window.paint_quad(fill(
+                                                Bounds {
+                                                    origin: point(dx, main_top - px(4.)),
+                                                    size: size(px(3.5), main_h + px(8.)),
+                                                },
+                                                rgb(0xFFFFFF),
+                                            ));
+                                        }
+
+                                        if zoom_level > 1.02 && total_dur > 0.0 {
+                                            let sb_left =
+                                                (view_start / total_dur).clamp(0.0, 1.0) as f32;
+                                            let sb_width =
+                                                (vis_dur / total_dur).clamp(0.04, 1.0) as f32;
+                                            window.paint_quad(quad(
+                                                Bounds {
+                                                    origin: point(
+                                                        ox + w * sb_left,
+                                                        oy + h - px(6.),
+                                                    ),
+                                                    size: size(w * sb_width, px(4.)),
+                                                },
+                                                px(2.),
+                                                rgb(0x3B4256),
+                                                px(0.),
+                                                gpui::transparent_black(),
+                                                Default::default(),
+                                            ));
+                                        }
+
+                                        let ph_frac = t_to_frac(playhead);
+                                        if (-0.01..=1.01).contains(&ph_frac) {
+                                            let ph_x = ox + w * ph_frac.clamp(0.0, 1.0);
+                                            window.paint_quad(fill(
+                                                Bounds {
+                                                    origin: point(ph_x - px(1.), oy),
+                                                    size: size(px(2.), h),
+                                                },
+                                                rgb(0xFF5A1F),
+                                            ));
+                                            window.paint_quad(quad(
+                                                Bounds {
+                                                    origin: point(ph_x - px(5.), oy),
+                                                    size: size(px(10.), px(9.)),
+                                                },
+                                                px(3.),
+                                                rgb(0xFF5A1F),
+                                                px(0.),
+                                                gpui::transparent_black(),
+                                                Default::default(),
+                                            ));
+                                        }
+                                    },
+                                )
+                                .size_full(),
+                            ),
+                    )
+                    .into_any_element()
+            })
     }
 }
 
@@ -2203,7 +2321,7 @@ impl Render for SkiveEditor {
         let dt = now.duration_since(self.last_tick).as_secs_f64();
         self.last_tick = now;
 
-        if self.is_playing {
+        if self.is_playing && !self.timeline.is_empty() {
             if dt > 0.0005 && dt < 0.25 {
                 let inst_fps = (1.0 / dt).clamp(15.0, 240.0);
                 self.measured_fps = self.measured_fps * 0.88 + inst_fps * 0.12;
@@ -2212,10 +2330,18 @@ impl Render for SkiveEditor {
                 if self.timeline.playhead_secs >= total {
                     self.timeline.playhead_secs = 0.0;
                     self.sync_audio_playback();
+                    self.sync_video_stream();
                 }
                 self.timeline.ensure_playhead_visible();
             }
-            self.request_frame_if_needed(cx);
+            // Pull fresh live decoded frame from persistent video streamer & evict previous GPU texture
+            if let Some((fmt, bytes)) = self.video_stream.take_latest_frame() {
+                if let Some(prev) = self.live_stream_frame.replace(Arc::new(Image::from_bytes(fmt, bytes))) {
+                    prev.remove_asset(cx);
+                }
+            } else if self.live_stream_frame.is_none() {
+                self.request_frame_if_needed(cx);
+            }
             window.request_animation_frame();
         }
 
