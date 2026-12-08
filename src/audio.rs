@@ -55,8 +55,9 @@ pub fn extract_real_waveform_peaks(path: &Path, num_bars: usize) -> Result<Arc<[
 
     let mut buckets = vec![0.0_f32; bars];
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
+    let mut decoded_packets: usize = 0;
 
-    // For long files (> 90s), probe 1 packet per bar via fast seek so a 15-min MP4 extracts real peaks in < 150ms!
+    // For long files (> 90s), probe audio packets per bar via fast seek so a 15-min MP4 extracts real RMS in < 200ms!
     if duration_secs > 90.0 {
         for (i, slot) in buckets.iter_mut().enumerate() {
             let target_t = (i as f64 / bars as f64) * duration_secs;
@@ -69,8 +70,11 @@ pub fn extract_real_waveform_peaks(path: &Path, num_bars: usize) -> Result<Arc<[
             );
             decoder.reset();
 
-            let mut peak = 0.05_f32;
-            for _ in 0..4 {
+            let mut sum_sq = 0.0_f64;
+            let mut count = 0_usize;
+            let mut audio_pkts = 0_usize;
+            // Scan up to 256 container packets because MP4 interleaves many video packets between audio packets.
+            for _ in 0..256 {
                 let packet = match format.next_packet() {
                     Ok(p) => p,
                     Err(_) => break,
@@ -88,19 +92,24 @@ pub fn extract_real_waveform_peaks(path: &Path, num_bars: usize) -> Result<Arc<[
                     }
                     buf.copy_interleaved_ref(decoded);
                     for &s in buf.samples().iter().step_by(4) {
-                        let a = s.abs();
-                        if a > peak {
-                            peak = a;
-                        }
+                        let sf = s as f64;
+                        sum_sq += sf * sf;
+                        count += 1;
                     }
-                    break;
+                    audio_pkts += 1;
+                    decoded_packets += 1;
+                    if audio_pkts >= 3 {
+                        break;
+                    }
                 }
             }
-            *slot = peak;
+            if count > 0 {
+                *slot = (sum_sq / count as f64).sqrt() as f32;
+            }
         }
     } else {
-        // Short/medium files (<= 90s): decode full audio stream sequentially for exact waveform accuracy
-        let mut frame_peaks: Vec<f32> = Vec::with_capacity(2048);
+        // Short/medium files (<= 90s): decode full audio stream sequentially for exact RMS waveform accuracy
+        let mut frame_rms: Vec<f32> = Vec::with_capacity(2048);
         while let Ok(packet) = format.next_packet() {
             if packet.track_id() != track_id {
                 continue;
@@ -115,37 +124,55 @@ pub fn extract_real_waveform_peaks(path: &Path, num_bars: usize) -> Result<Arc<[
                         *buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
                     }
                     buf.copy_interleaved_ref(decoded);
-                    let mut p = 0.0_f32;
+                    let mut sum_sq = 0.0_f64;
+                    let mut count = 0_usize;
                     for &s in buf.samples().iter().step_by(2) {
-                        let a = s.abs();
-                        if a > p {
-                            p = a;
-                        }
+                        let sf = s as f64;
+                        sum_sq += sf * sf;
+                        count += 1;
                     }
-                    frame_peaks.push(p);
+                    if count > 0 {
+                        frame_rms.push((sum_sq / count as f64).sqrt() as f32);
+                        decoded_packets += 1;
+                    }
                 }
                 Err(SymphoniaError::DecodeError(_)) => continue,
                 Err(_) => break,
             }
         }
 
-        if !frame_peaks.is_empty() {
+        if !frame_rms.is_empty() {
             for (i, slot) in buckets.iter_mut().enumerate() {
-                let start = (i * frame_peaks.len()) / bars;
-                let end = (((i + 1) * frame_peaks.len()) / bars).max(start + 1).min(frame_peaks.len());
-                let max_p = frame_peaks[start..end]
+                let start = (i * frame_rms.len()) / bars;
+                let end = (((i + 1) * frame_rms.len()) / bars)
+                    .max(start + 1)
+                    .min(frame_rms.len());
+                let slice = &frame_rms[start..end];
+                let mean_sq = slice
                     .iter()
-                    .copied()
-                    .fold(0.05_f32, f32::max);
-                *slot = max_p;
+                    .map(|&v| (v as f64) * (v as f64))
+                    .sum::<f64>()
+                    / (slice.len().max(1) as f64);
+                *slot = mean_sq.sqrt() as f32;
             }
         }
     }
 
-    // Normalize peaks cleanly into [0.10, 0.98]
-    let global_max = buckets.iter().copied().fold(0.01_f32, f32::max);
-    for v in &mut buckets {
-        *v = ((*v / global_max) * 0.90 + 0.08).clamp(0.08, 0.98);
+    if decoded_packets == 0 {
+        return Err(anyhow!("No audio frames decoded"));
+    }
+
+    // Normalize RMS energy cleanly into [0.06, 0.98] while keeping true silence flat & low
+    let global_max = buckets.iter().copied().fold(0.0_f32, f32::max);
+    if global_max <= 1e-5 {
+        for v in &mut buckets {
+            *v = 0.06;
+        }
+    } else {
+        for v in &mut buckets {
+            let norm = (*v / global_max).clamp(0.0, 1.0);
+            *v = (norm.powf(0.75) * 0.92 + 0.06).clamp(0.06, 0.98);
+        }
     }
 
     Ok(Arc::from(buckets))
@@ -161,7 +188,7 @@ pub struct NativeAudioEngine {
     volume_bits: Arc<AtomicU32>,
     muted: Arc<AtomicBool>,
     /// Start timestamp in source seconds + exact hardware frames played since `start()`
-    start_secs_bits: Arc<AtomicU64>,
+    speed_bits: Arc<AtomicU64>,
     frames_played: Arc<AtomicU64>,
     output_sample_rate: Arc<AtomicU32>,
 }
@@ -173,7 +200,7 @@ impl NativeAudioEngine {
             stop_flag: Arc::new(AtomicBool::new(true)),
             volume_bits: Arc::new(AtomicU32::new(0.85_f32.to_bits())),
             muted: Arc::new(AtomicBool::new(false)),
-            start_secs_bits: Arc::new(AtomicU64::new(0.0_f64.to_bits())),
+            speed_bits: Arc::new(AtomicU64::new(1.0_f64.to_bits())),
             frames_played: Arc::new(AtomicU64::new(0)),
             output_sample_rate: Arc::new(AtomicU32::new(48_000)),
         }
@@ -194,15 +221,15 @@ impl NativeAudioEngine {
         self.stream.is_some()
     }
 
-    /// Exact hardware audio master clock position (in seconds) for frame-accurate video sync!
-    pub fn clock_secs(&self) -> Option<f64> {
+    /// Exact hardware audio elapsed media seconds since `start()` (scaled by playback speed).
+    pub fn elapsed_secs(&self) -> Option<f64> {
         if self.stream.is_none() {
             return None;
         }
         let sr = self.output_sample_rate.load(Ordering::Relaxed).max(1) as f64;
         let played = self.frames_played.load(Ordering::Relaxed) as f64;
-        let base = f64::from_bits(self.start_secs_bits.load(Ordering::Relaxed));
-        Some(base + played / sr)
+        let speed = f64::from_bits(self.speed_bits.load(Ordering::Relaxed));
+        Some((played / sr) * speed)
     }
 
     pub fn stop(&mut self) {
@@ -247,14 +274,26 @@ impl NativeAudioEngine {
         let mut decoder =
             symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default())?;
 
+        let clamped_speed = speed.clamp(0.5, 2.0);
         if start_secs > 0.05 {
-            let _ = format.seek(
-                SeekMode::Coarse,
-                SeekTo::Time {
-                    time: Time::from(start_secs),
-                    track_id: Some(track_id),
-                },
-            );
+            if format
+                .seek(
+                    SeekMode::Accurate,
+                    SeekTo::Time {
+                        time: Time::from(start_secs),
+                        track_id: Some(track_id),
+                    },
+                )
+                .is_err()
+            {
+                let _ = format.seek(
+                    SeekMode::Coarse,
+                    SeekTo::Time {
+                        time: Time::from(start_secs),
+                        track_id: Some(track_id),
+                    },
+                );
+            }
             decoder.reset();
         }
 
@@ -265,14 +304,14 @@ impl NativeAudioEngine {
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         self.stop_flag = stop_flag.clone();
-        self.start_secs_bits
-            .store(start_secs.max(0.0).to_bits(), Ordering::Relaxed);
+        self.speed_bits
+            .store(clamped_speed.to_bits(), Ordering::Relaxed);
         self.frames_played.store(0, Ordering::Relaxed);
         self.output_sample_rate.store(out_sr, Ordering::Relaxed);
 
         let dec_stop = stop_flag.clone();
         let dec_queue = queue.clone();
-        let rate_ratio = (src_sr as f64 * speed.clamp(0.5, 2.0)) / (out_sr as f64);
+        let rate_ratio = (src_sr as f64 * clamped_speed) / (out_sr as f64);
 
         // Background pure-Rust audio decoder + linear resampler thread
         std::thread::spawn(move || {
@@ -374,5 +413,64 @@ impl NativeAudioEngine {
 impl Drop for NativeAudioEngine {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn test_waveform_reflects_loud_and_silent_sections() {
+        let path = std::env::temp_dir().join(format!(
+            "skive_wave_test_{}.wav",
+            std::process::id()
+        ));
+        let sr: u32 = 16_000;
+        let total_samples: u32 = sr * 3; // 3 seconds: loud, silent, medium
+        let data_bytes = total_samples * 2;
+        let mut f = File::create(&path).unwrap();
+        f.write_all(b"RIFF").unwrap();
+        f.write_all(&(36 + data_bytes).to_le_bytes()).unwrap();
+        f.write_all(b"WAVEfmt ").unwrap();
+        f.write_all(&16u32.to_le_bytes()).unwrap();
+        f.write_all(&1u16.to_le_bytes()).unwrap(); // PCM
+        f.write_all(&1u16.to_le_bytes()).unwrap(); // mono
+        f.write_all(&sr.to_le_bytes()).unwrap();
+        f.write_all(&(sr * 2).to_le_bytes()).unwrap();
+        f.write_all(&2u16.to_le_bytes()).unwrap();
+        f.write_all(&16u16.to_le_bytes()).unwrap();
+        f.write_all(b"data").unwrap();
+        f.write_all(&data_bytes.to_le_bytes()).unwrap();
+
+        for i in 0..total_samples {
+            let amp = if i < sr {
+                0.9_f32 // 0..1s: loud
+            } else if i < sr * 2 {
+                0.0_f32 // 1..2s: silence
+            } else {
+                0.25_f32 // 2..3s: quiet
+            };
+            let s = ((i as f32 * 440.0 * std::f32::consts::TAU / sr as f32).sin() * amp * 32767.0)
+                as i16;
+            f.write_all(&s.to_le_bytes()).unwrap();
+        }
+        drop(f);
+
+        let peaks = extract_real_waveform_peaks(&path, 60).expect("should extract wav peaks");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(peaks.len(), 60);
+
+        let loud_avg: f32 = peaks[2..18].iter().sum::<f32>() / 16.0;
+        let silent_avg: f32 = peaks[22..38].iter().sum::<f32>() / 16.0;
+        let quiet_avg: f32 = peaks[42..58].iter().sum::<f32>() / 16.0;
+
+        assert!(loud_avg > 0.85, "loud section should be high: {loud_avg}");
+        assert!(silent_avg < 0.12, "silent section should be low: {silent_avg}");
+        assert!(
+            quiet_avg > silent_avg + 0.15 && quiet_avg < loud_avg - 0.15,
+            "quiet section should sit between silence and loud: silent={silent_avg}, quiet={quiet_avg}, loud={loud_avg}"
+        );
     }
 }

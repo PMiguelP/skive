@@ -1,5 +1,5 @@
 use anyhow::{bail, Context, Result};
-use gpui::{App, Image, ImageFormat, RenderImage};
+use gpui::{App, ImageFormat, RenderImage};
 use smallvec::SmallVec;
 use std::collections::VecDeque;
 use std::fs::{self, File};
@@ -10,15 +10,30 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-#[cfg(target_os = "windows")]
-use std::time::Duration;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Decodes JPEG/PNG bytes into a GPUI-ready BGRA `RenderImage` on a background thread.
+/// Uploading pre-decoded `RenderImage` is synchronous in GPUI's paint pass (zero async-decode black flashes!).
+pub fn decode_bytes_to_render_image(bytes: &[u8]) -> Result<(Arc<RenderImage>, usize)> {
+    let mut rgba = image::load_from_memory(bytes)
+        .context("Failed to decode preview image bytes")?
+        .to_rgba8();
+    let byte_len = rgba.as_raw().len();
+    for px in rgba.pixels_mut() {
+        px.0.swap(0, 2);
+    }
+    let ri = Arc::new(RenderImage::new(SmallVec::from_elem(
+        image::Frame::new(rgba),
+        1,
+    )));
+    Ok((ri, byte_len))
+}
 
 /// Strictly bounded LRU frame cache so scrubbing long 4K videos never leaks RAM or GPU VRAM.
 pub const MAX_CACHED_FRAMES: usize = 16;
 
 pub struct BoundedFrameCache {
-    entries: VecDeque<(i64, Arc<Image>, usize)>,
+    entries: VecDeque<(i64, Arc<RenderImage>, usize)>,
     total_bytes: usize,
 }
 
@@ -30,7 +45,7 @@ impl BoundedFrameCache {
         }
     }
 
-    pub fn get(&mut self, bucket: i64) -> Option<Arc<Image>> {
+    pub fn get(&mut self, bucket: i64) -> Option<Arc<RenderImage>> {
         if let Some(pos) = self.entries.iter().position(|(b, _, _)| *b == bucket) {
             let entry = self.entries.remove(pos)?;
             let img = entry.1.clone();
@@ -41,24 +56,22 @@ impl BoundedFrameCache {
         }
     }
 
-    /// Inserts a decoded PNG/JPEG frame and evicts the oldest GPU texture from DirectX / Metal VRAM if full.
+    /// Inserts a pre-decoded BGRA `RenderImage` and evicts the oldest GPU texture from DirectX / Metal VRAM if full.
     pub fn insert(
         &mut self,
         bucket: i64,
-        format: ImageFormat,
-        bytes: Vec<u8>,
+        image: Arc<RenderImage>,
+        byte_len: usize,
         cx: &mut App,
-    ) -> Arc<Image> {
+    ) -> Arc<RenderImage> {
         if let Some(existing) = self.get(bucket) {
             return existing;
         }
-        let byte_len = bytes.len();
-        let image = Arc::new(Image::from_bytes(format, bytes));
 
         while self.entries.len() >= MAX_CACHED_FRAMES {
             if let Some((_, evicted_img, evicted_bytes)) = self.entries.pop_front() {
                 self.total_bytes = self.total_bytes.saturating_sub(evicted_bytes);
-                evicted_img.remove_asset(cx);
+                cx.drop_image(evicted_img, None);
             }
         }
 
@@ -69,7 +82,7 @@ impl BoundedFrameCache {
 
     pub fn clear(&mut self, cx: &mut App) {
         while let Some((_, evicted_img, _)) = self.entries.pop_front() {
-            evicted_img.remove_asset(cx);
+            cx.drop_image(evicted_img, None);
         }
         self.total_bytes = 0;
     }
@@ -79,20 +92,11 @@ impl BoundedFrameCache {
     }
 }
 
-/// Live decoded frame delivered directly to GPUI without re-encoding overhead.
-pub enum LiveFrame {
-    /// Zero-conversion raw BGRA GPU texture ready for DirectX 11 / Metal `RenderImage`!
-    DirectBgra(Arc<RenderImage>),
-    /// Fallback encoded JPEG frame (used when FFmpeg isn't installed on Windows).
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    Encoded(ImageFormat, Vec<u8>),
-}
-
-/// Continuous real-time video playback decoder streaming live BGRA `RenderImage` frames into GPUI at up to 30–60 FPS.
+/// Continuous real-time video playback decoder streaming live BGRA `RenderImage` frames into GPUI at 30 FPS.
 /// Holds strictly 1 latest frame slot in RAM (zero memory growth on 15-min or 2-hour videos) and cleans up on `Drop`.
 pub struct LiveVideoStream {
     stop_flag: Arc<AtomicBool>,
-    latest_frame: Arc<Mutex<Option<LiveFrame>>>,
+    latest_frame: Arc<Mutex<Option<Arc<RenderImage>>>>,
     child: Arc<Mutex<Option<Child>>>,
 }
 
@@ -118,7 +122,7 @@ impl LiveVideoStream {
         }
     }
 
-    pub fn take_latest_frame(&self) -> Option<LiveFrame> {
+    pub fn take_latest_frame(&self) -> Option<Arc<RenderImage>> {
         self.latest_frame.lock().ok()?.take()
     }
 
@@ -136,6 +140,7 @@ impl LiveVideoStream {
         let slot = self.latest_frame.clone();
         let child_arc = self.child.clone();
         let path_owned = media_path.to_path_buf();
+        let clamped_speed = speed.clamp(0.5, 2.0);
 
         // Compute clean even target dimensions preserving aspect ratio (max 960px wide for instant GPU upload)
         let sw = src_width.max(2) as f64;
@@ -143,13 +148,14 @@ impl LiveVideoStream {
         let out_w = ((sw.min(960.0) / 2.0).round() as u32 * 2).max(2);
         let out_h = (((out_w as f64 * (sh / sw)) / 2.0).round() as u32 * 2).max(2);
 
-        // 1. High-Performance Cross-Platform Path: Zero-Conversion Direct BGRA -> `gpui::RenderImage` (30–60 FPS!)
+        // 1. High-Performance Cross-Platform Path: Zero-Conversion Direct BGRA -> `gpui::RenderImage` (30 FPS!)
         if let Some(ffmpeg) = find_tool("ffmpeg") {
             let mut cmd = Command::new(ffmpeg);
             configure_no_window(&mut cmd);
-            let target_fps = (30.0 * speed.clamp(0.5, 2.0)).round() as u32;
+            let vf = format!(
+                "setpts=(PTS-STARTPTS)/{clamped_speed:.3},scale={out_w}:{out_h}:flags=fast_bilinear,fps=30"
+            );
             cmd.args([
-                "-re",
                 "-loglevel",
                 "error",
                 "-ss",
@@ -160,7 +166,7 @@ impl LiveVideoStream {
             .args([
                 "-an",
                 "-vf",
-                &format!("scale={out_w}:{out_h}:flags=fast_bilinear,fps={target_fps}"),
+                &vf,
                 "-f",
                 "rawvideo",
                 "-pix_fmt",
@@ -178,9 +184,21 @@ impl LiveVideoStream {
                     }
                     let frame_bytes = (out_w as usize) * (out_h as usize) * 4;
                     std::thread::spawn(move || {
+                        let stream_start = Instant::now();
+                        let mut frame_idx: u64 = 0;
                         while !stop.load(Ordering::Relaxed) {
                             let mut bgra = vec![0u8; frame_bytes];
                             if stdout.read_exact(&mut bgra).is_err() {
+                                break;
+                            }
+                            let target_time =
+                                Duration::from_secs_f64(frame_idx as f64 / 30.0);
+                            let elapsed = stream_start.elapsed();
+                            if target_time > elapsed {
+                                std::thread::sleep(target_time - elapsed);
+                            }
+                            frame_idx += 1;
+                            if stop.load(Ordering::Relaxed) {
                                 break;
                             }
                             if let Some(img_buf) = image::RgbaImage::from_raw(out_w, out_h, bgra) {
@@ -189,7 +207,7 @@ impl LiveVideoStream {
                                     1,
                                 )));
                                 if let Ok(mut guard) = slot.lock() {
-                                    *guard = Some(LiveFrame::DirectBgra(render_img));
+                                    *guard = Some(render_img);
                                 }
                             }
                         }
@@ -199,7 +217,143 @@ impl LiveVideoStream {
             }
         }
 
-        // 2. Zero-Install Native Windows Media Foundation Continuous Streamer (~10 FPS live video!)
+        // 2. Zero-Install Native macOS AVAssetReader Hardware BGRA Streamer (30 FPS, VideoToolbox!)
+        #[cfg(target_os = "macos")]
+        {
+            let swift_stream = r#"
+import Foundation
+import AVFoundation
+import CoreVideo
+
+let videoPath = CommandLine.arguments[1]
+let startSecs = Double(CommandLine.arguments[2]) ?? 0.0
+let speed = max(0.5, min(2.0, Double(CommandLine.arguments[3]) ?? 1.0))
+let reqW = Int(CommandLine.arguments[4]) ?? 960
+let reqH = Int(CommandLine.arguments[5]) ?? 540
+
+let asset = AVURLAsset(url: URL(fileURLWithPath: videoPath))
+guard let track = asset.tracks(withMediaType: .video).first else { exit(2) }
+guard let reader = try? AVAssetReader(asset: asset) else { exit(3) }
+
+let outSettings: [String: Any] = [
+    kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA),
+    kCVPixelBufferWidthKey as String: reqW,
+    kCVPixelBufferHeightKey as String: reqH,
+]
+let output = AVAssetReaderTrackOutput(track: track, outputSettings: outSettings)
+output.alwaysCopiesSampleData = false
+reader.timeRange = CMTimeRange(
+    start: CMTime(seconds: max(0.0, startSecs), preferredTimescale: 600),
+    duration: CMTime.positiveInfinity
+)
+guard reader.canAdd(output) else { exit(4) }
+reader.add(output)
+guard reader.startReading() else { exit(5) }
+
+let stdout = FileHandle.standardOutput
+let wallStart = ProcessInfo.processInfo.systemUptime
+var sentHeader = false
+var lastEmitWall = -1.0
+var packedRow = Data()
+
+while let sample = output.copyNextSampleBuffer() {
+    let pts = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+    if pts.isNaN || pts < startSecs - 0.02 { continue }
+    let targetWall = wallStart + (pts - startSecs) / speed
+    let now = ProcessInfo.processInfo.systemUptime
+    if targetWall - now > 0.002 {
+        Thread.sleep(forTimeInterval: min(targetWall - now, 0.25))
+    } else if now - targetWall > 0.06 {
+        continue
+    }
+    let afterSleep = ProcessInfo.processInfo.systemUptime
+    if lastEmitWall >= 0.0 && (afterSleep - lastEmitWall) < (1.0 / 32.0) {
+        continue
+    }
+    lastEmitWall = afterSleep
+
+    guard let pb = CMSampleBufferGetImageBuffer(sample) else { continue }
+    CVPixelBufferLockBaseAddress(pb, .readOnly)
+    let w = CVPixelBufferGetWidth(pb)
+    let h = CVPixelBufferGetHeight(pb)
+    let stride = CVPixelBufferGetBytesPerRow(pb)
+    if !sentHeader {
+        var hdr = [UInt32(w).littleEndian, UInt32(h).littleEndian]
+        let hdrData = Data(bytes: &hdr, count: 8)
+        do { try stdout.write(contentsOf: hdrData) } catch { CVPixelBufferUnlockBaseAddress(pb, .readOnly); break }
+        sentHeader = true
+    }
+    if let base = CVPixelBufferGetBaseAddress(pb) {
+        let rowBytes = w * 4
+        if stride == rowBytes {
+            let data = Data(bytesNoCopy: base, count: rowBytes * h, deallocator: .none)
+            do { try stdout.write(contentsOf: data) } catch { CVPixelBufferUnlockBaseAddress(pb, .readOnly); break }
+        } else {
+            if packedRow.count != rowBytes * h {
+                packedRow = Data(count: rowBytes * h)
+            }
+            packedRow.withUnsafeMutableBytes { dstRaw in
+                guard let dst = dstRaw.baseAddress else { return }
+                for y in 0..<h {
+                    memcpy(dst.advanced(by: y * rowBytes), base.advanced(by: y * stride), rowBytes)
+                }
+            }
+            do { try stdout.write(contentsOf: packedRow) } catch { CVPixelBufferUnlockBaseAddress(pb, .readOnly); break }
+        }
+    }
+    CVPixelBufferUnlockBaseAddress(pb, .readOnly)
+}
+"#;
+            let mut cmd = Command::new("/usr/bin/swift");
+            cmd.arg("-e")
+                .arg(swift_stream)
+                .arg(&path_owned)
+                .arg(format!("{:.3}", start_secs.max(0.0)))
+                .arg(format!("{clamped_speed:.3}"))
+                .arg(out_w.to_string())
+                .arg(out_h.to_string())
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+
+            if let Ok(mut spawned) = cmd.spawn() {
+                if let Some(mut stdout) = spawned.stdout.take() {
+                    if let Ok(mut g) = child_arc.lock() {
+                        *g = Some(spawned);
+                    }
+                    std::thread::spawn(move || {
+                        let mut hdr = [0u8; 8];
+                        if stdout.read_exact(&mut hdr).is_err() {
+                            return;
+                        }
+                        let w = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
+                        let h = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
+                        if w == 0 || h == 0 || w > 4096 || h > 4096 {
+                            return;
+                        }
+                        let frame_bytes = (w as usize) * (h as usize) * 4;
+                        while !stop.load(Ordering::Relaxed) {
+                            let mut bgra = vec![0u8; frame_bytes];
+                            if stdout.read_exact(&mut bgra).is_err() {
+                                break;
+                            }
+                            if let Some(img_buf) = image::RgbaImage::from_raw(w, h, bgra) {
+                                let render_img = Arc::new(RenderImage::new(SmallVec::from_elem(
+                                    image::Frame::new(img_buf),
+                                    1,
+                                )));
+                                if let Ok(mut guard) = slot.lock() {
+                                    *guard = Some(render_img);
+                                }
+                            }
+                        }
+                    });
+                    return;
+                }
+            }
+        }
+
+        // 3. Zero-Install Native Windows Media Foundation Continuous Streamer (pre-decoded BGRA RenderImage, zero flash!)
         #[cfg(target_os = "windows")]
         {
             let tmp_frame = cache_dir().join(format!("live_win_{}.jpg", std::process::id()));
@@ -240,7 +394,7 @@ while ($true) {
     $enc.Save($fs)
     $fs.Close()
     [System.IO.File]::Copy($tmpFile, $outFile, $true)
-    Start-Sleep -Milliseconds 90
+    Start-Sleep -Milliseconds 33
 }
 "#;
             let mut cmd = Command::new("powershell.exe");
@@ -248,7 +402,7 @@ while ($true) {
             cmd.args(["-STA", "-NoProfile", "-NonInteractive", "-Command", ps_stream])
                 .env("SKIVE_MEDIA_PATH", &path_owned)
                 .env("SKIVE_TIME_SECS", format!("{:.3}", start_secs.max(0.0)))
-                .env("SKIVE_SPEED", format!("{:.2}", speed.clamp(0.5, 2.0)))
+                .env("SKIVE_SPEED", format!("{clamped_speed:.2}"))
                 .env("SKIVE_OUT_PATH", &tmp_frame)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -267,14 +421,16 @@ while ($true) {
                                 if let Ok(bytes) = fs::read(&tmp_frame) {
                                     if bytes.starts_with(&[0xFF, 0xD8]) {
                                         last_mod = modified;
-                                        if let Ok(mut guard) = slot.lock() {
-                                            *guard = Some(LiveFrame::Encoded(ImageFormat::Jpeg, bytes));
+                                        if let Ok((ri, _)) = decode_bytes_to_render_image(&bytes) {
+                                            if let Ok(mut guard) = slot.lock() {
+                                                *guard = Some(ri);
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                        std::thread::sleep(Duration::from_millis(45));
+                        std::thread::sleep(Duration::from_millis(16));
                     }
                     let _ = fs::remove_file(&tmp_frame);
                     let _ = fs::remove_file(format!("{}.tmp", tmp_frame.display()));
@@ -1581,6 +1737,22 @@ mod tests {
 
         let (_fmt, bytes) = extract_frame_bytes(&mov, 12.0).expect("should extract preview frame");
         assert!(bytes.len() > 64);
+        let (_ri, byte_len) =
+            decode_bytes_to_render_image(&bytes).expect("should decode preview frame to BGRA");
+        assert!(byte_len > 1024);
+
+        let mut stream = LiveVideoStream::new();
+        stream.start(&mov, 1.0, 1.0, 1280, 720);
+        let mut got_live = false;
+        for _ in 0..80 {
+            if stream.take_latest_frame().is_some() {
+                got_live = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        stream.stop();
+        assert!(got_live, "LiveVideoStream should deliver BGRA RenderImage frames");
 
         let cut_out = cache_dir().join("skive_test_concat_v4.mov");
         let receipt = export_timeline_clips(
