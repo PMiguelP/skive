@@ -19,6 +19,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 concurrency:
   group: skive-release-${{ github.ref }}
@@ -29,7 +31,6 @@ jobs:
   bump-version:
     name: Increment Version & Tag
     runs-on: ubuntu-latest
-    # Ignore bot release commits ([skip actions]) so GitHub Actions doesn't loop, while still letting Render auto-deploy!
     if: >
       github.event_name == 'workflow_dispatch' ||
       (!contains(github.event.head_commit.message, '[skip actions]') &&
@@ -76,11 +77,13 @@ jobs:
           git push origin "${TAG}" --force
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-  # 2. Build Native Windows (.exe) and macOS (.zip) Release Binaries
+  # 2. Build Native Windows (.exe with embedded icon & PE info) and macOS (.zip) Release Binaries
   build-binaries:
     name: Build (${{ matrix.platform_name }})
     needs: bump-version
     runs-on: ${{ matrix.os }}
+    outputs:
+      windows_artifact_id: ${{ steps.upload_bin.outputs.artifact-id }}
     strategy:
       fail-fast: false
       matrix:
@@ -126,14 +129,15 @@ jobs:
           (cd dist && zip -r "skive-${TAG}-macos.zip" skive && rm skive)
 
       - name: Upload compiled binary artifact
+        id: upload_bin
         uses: actions/upload-artifact@v4
         with:
           name: skive-${{ matrix.asset_type }}
           path: dist/*
 
-  # 3. Publish GitHub Release with Windows .exe & macOS .zip attached
+  # 3. Sign Windows .exe (via free SignPath Foundation once secrets are added), attest provenance, checksum & publish
   publish-release:
-    name: Publish GitHub Release
+    name: Sign, Attest & Publish GitHub Release
     needs: [bump-version, build-binaries]
     runs-on: ubuntu-latest
     steps:
@@ -143,10 +147,41 @@ jobs:
           path: release_assets
           merge-multiple: true
 
+      # Automatically Authenticode-signs the Windows .exe once SignPath Foundation secrets are added to Repo Settings
+      - name: Sign Windows .exe via SignPath Foundation (Free OSS)
+        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' && secrets.SIGNPATH_PROJECT_SLUG != '' }}
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ needs.build-binaries.outputs.windows_artifact_id }}
+          artifact-configuration-slug: windows-exe
+          wait-for-completion: true
+          output-artifact-directory: release_assets
+
+      - name: Generate SHA-256 Checksums
+        run: |
+          cd release_assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Attest Build Provenance (SLSA / GitHub Verification)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release_assets/*.exe
+            release_assets/*.zip
+
       - name: Create GitHub Release ${{ needs.bump-version.outputs.tag }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.bump-version.outputs.tag }}
           name: "SKIVE ${{ needs.bump-version.outputs.tag }}"
           generate_release_notes: true
+          body: |
+            ### Verification & Security
+            - Every binary in this release is compiled directly from public source via GitHub Actions and includes a cryptographic **GitHub Build Provenance Attestation** and `SHA256SUMS.txt`.
+            - Verify locally: `gh attestation verify skive-${{ needs.bump-version.outputs.tag }}-windows-x64.exe --repo ${{ github.repository }}`
           files: release_assets/*
