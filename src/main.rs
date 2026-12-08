@@ -16,7 +16,8 @@ use gpui::{
     actions, canvas, div, fill, img, point, prelude::*, px, quad, rgb, rgba, size, svg, App,
     Application, AssetSource, Bounds, Context, ExternalPaths, FocusHandle, Image, KeyBinding,
     Menu, MenuItem, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
-    PathPromptOptions, Pixels, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    PathPromptOptions, Pixels, ScrollWheelEvent, SharedString, TitlebarOptions, Window,
+    WindowBounds, WindowOptions,
 };
 
 use crate::media::{
@@ -48,6 +49,9 @@ actions!(
         RippleDelete,
         UndoEdit,
         CheckUpdates,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
     ]
 );
 
@@ -77,6 +81,8 @@ impl AssetSource for EmbeddedAssets {
             "icons/plus.svg" => include_bytes!("../assets/icons/plus.svg"),
             "icons/sidebar.svg" => include_bytes!("../assets/icons/sidebar.svg"),
             "icons/update.svg" => include_bytes!("../assets/icons/update.svg"),
+            "icons/zoom-in.svg" => include_bytes!("../assets/icons/zoom-in.svg"),
+            "icons/zoom-out.svg" => include_bytes!("../assets/icons/zoom-out.svg"),
             _ => return Ok(None),
         };
         Ok(Some(Cow::Borrowed(bytes)))
@@ -117,8 +123,11 @@ struct SkiveEditor {
     volume_bar_bounds: Rc<Cell<Bounds<Pixels>>>,
     dragging_volume: bool,
 
-    // Timeline Canvas Interaction
+    // Timeline Canvas Interaction (Playhead Scrubbing + Clip Drag-and-Drop Reordering)
     scrubbing_timeline: bool,
+    dragging_clip_idx: Option<usize>,
+    drag_start_x: Pixels,
+    drag_hover_target_idx: Option<usize>,
     timeline_bounds: Rc<Cell<Bounds<Pixels>>>,
 
     export_preset: ExportPreset,
@@ -158,6 +167,9 @@ impl SkiveEditor {
             volume_bar_bounds: Rc::new(Cell::new(Bounds::default())),
             dragging_volume: false,
             scrubbing_timeline: false,
+            dragging_clip_idx: None,
+            drag_start_x: px(0.),
+            drag_hover_target_idx: None,
             timeline_bounds: Rc::new(Cell::new(Bounds::default())),
             export_preset: ExportPreset::LosslessFast,
             is_busy: false,
@@ -294,6 +306,7 @@ impl SkiveEditor {
 
     fn skip_seconds(&mut self, delta: f64, cx: &mut Context<Self>) {
         self.timeline.seek_relative(delta);
+        self.timeline.ensure_playhead_visible();
         if self.is_playing {
             self.sync_audio_playback();
         }
@@ -486,9 +499,14 @@ impl SkiveEditor {
 
             let _ = this.update(cx, |editor, cx| {
                 editor.frame_extract_in_flight = false;
-                if let Ok(png_bytes) = res {
-                    let img = editor.frame_cache.insert(bucket, png_bytes, cx);
-                    editor.current_frame_image = Some(img);
+                match res {
+                    Ok(png_bytes) => {
+                        let img = editor.frame_cache.insert(bucket, png_bytes, cx);
+                        editor.current_frame_image = Some(img);
+                    }
+                    Err(err) => {
+                        editor.status_text = format!("Preview frame note: {err}").into();
+                    }
                 }
                 // Drain coalesced latest scrub target if user kept dragging
                 if let Some((next_bucket, next_t)) = editor.queued_scrub_bucket.take() {
@@ -581,27 +599,107 @@ impl SkiveEditor {
         .detach();
     }
 
-    fn handle_timeline_pointer(
-        &mut self,
-        window_x: Pixels,
-        shift_held: bool,
-        select_clip: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn window_x_to_timeline_time(&self, window_x: Pixels) -> Option<f64> {
         let bounds = self.timeline_bounds.get();
         let width = f32::from(bounds.size.width);
         if width <= 1.0 {
-            return;
+            return None;
         }
         let rel = ((f32::from(window_x) - f32::from(bounds.origin.x)) / width).clamp(0.0, 1.0);
-        let target_t = (rel as f64) * self.timeline.total_duration();
+        Some(self.timeline.viewport_frac_to_time(rel))
+    }
+
+    fn handle_timeline_mouse_down(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+        if self.is_playing {
+            self.is_playing = false;
+            self.audio_player.stop();
+        }
+        let bounds = self.timeline_bounds.get();
+        let Some(target_t) = self.window_x_to_timeline_time(ev.position.x) else {
+            return;
+        };
+
+        let local_y = f32::from(ev.position.y - bounds.origin.y);
+        let in_ruler = local_y <= 24.0;
+
         self.timeline.playhead_secs = target_t;
-        if select_clip {
-            if let Some((idx, _, _)) = self.timeline.timeline_to_source(target_t) {
-                self.timeline.select_clip_at_index(idx, shift_held);
+        if let Some(idx) = self.timeline.clip_index_at_time(target_t) {
+            self.timeline.select_clip_at_index(idx, ev.modifiers.shift);
+            if !in_ruler && self.timeline.clips.len() > 1 && !ev.modifiers.shift {
+                // Start potential clip drag-and-drop reorder!
+                self.dragging_clip_idx = Some(idx);
+                self.drag_start_x = ev.position.x;
+                self.drag_hover_target_idx = None;
+                self.scrubbing_timeline = false;
+            } else {
+                self.scrubbing_timeline = true;
+            }
+        } else {
+            self.scrubbing_timeline = true;
+        }
+
+        self.request_frame_if_needed(cx);
+        cx.notify();
+    }
+
+    fn handle_timeline_mouse_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if let Some(from_idx) = self.dragging_clip_idx {
+            let moved_px = (f32::from(ev.position.x) - f32::from(self.drag_start_x)).abs();
+            if moved_px > 8.0 {
+                if let Some(t) = self.window_x_to_timeline_time(ev.position.x) {
+                    let target = self.timeline.clip_index_at_time(t).unwrap_or(from_idx);
+                    self.drag_hover_target_idx = Some(target);
+                    self.status_text = format!(
+                        "Drag clip #{} → position #{} (release to drop)",
+                        from_idx + 1,
+                        target + 1
+                    )
+                    .into();
+                    cx.notify();
+                }
+            }
+            return;
+        }
+
+        if self.scrubbing_timeline {
+            if let Some(target_t) = self.window_x_to_timeline_time(ev.position.x) {
+                self.timeline.playhead_secs = target_t;
+                self.request_frame_if_needed(cx);
+                cx.notify();
             }
         }
-        self.request_frame_if_needed(cx);
+    }
+
+    fn handle_timeline_mouse_up(&mut self, cx: &mut Context<Self>) {
+        if let (Some(from_idx), Some(to_idx)) =
+            (self.dragging_clip_idx.take(), self.drag_hover_target_idx.take())
+        {
+            if from_idx != to_idx && self.timeline.move_clip(from_idx, to_idx) {
+                self.status_text =
+                    format!("Moved clip #{} → position #{}", from_idx + 1, to_idx + 1).into();
+                self.request_frame_if_needed(cx);
+                cx.notify();
+            }
+        }
+        self.dragging_clip_idx = None;
+        self.drag_hover_target_idx = None;
+        self.scrubbing_timeline = false;
+    }
+
+    fn handle_timeline_scroll(&mut self, ev: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        let px_delta = ev.delta.pixel_delta(px(24.));
+        let dx = f32::from(px_delta.x) as f64;
+        let dy = f32::from(px_delta.y) as f64;
+
+        // Horizontal scroll or Shift+Scroll pans the zoomed timeline; vertical scroll zooms in/out!
+        if ev.modifiers.shift || (dx.abs() > dy.abs() && dx.abs() > 0.5) {
+            let pan_val = if dx.abs() > 0.5 { -dx } else { -dy };
+            self.timeline.pan_by_fraction(pan_val / 420.0);
+        } else if dy.abs() > 0.5 {
+            let factor = if dy > 0.0 { 1.18 } else { 1.0 / 1.18 };
+            self.timeline.zoom_by(factor);
+            self.status_text = format!("Timeline zoom: {:.1}x", self.timeline.zoom).into();
+        }
         cx.notify();
     }
 
@@ -1224,6 +1322,22 @@ impl SkiveEditor {
                             .size_full(),
                         )
                     })
+                    .when(self.loaded_media.is_none(), |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .bottom_3()
+                                .px_3()
+                                .py_1()
+                                .rounded(px(6.))
+                                .bg(rgba(0x0D0E12D9))
+                                .border_1()
+                                .border_color(rgb(0x252A38))
+                                .text_xs()
+                                .text_color(rgb(0x9CA3AF))
+                                .child("Drag & drop any .MP4 / .MOV / .MKV video here, or click Open"),
+                        )
+                    })
                     .when(self.muted, |el| {
                         el.child(
                             div()
@@ -1486,18 +1600,23 @@ impl SkiveEditor {
         let active_group = self.timeline.active_selection_group();
         let can_undo = self.timeline.can_undo();
         let total_dur = self.timeline.total_duration();
+        let view_start = self.timeline.view_start_secs;
+        let vis_dur = self.timeline.visible_duration();
+        let zoom_level = self.timeline.zoom;
         let playhead = self.timeline.playhead_secs;
+        let drag_from = self.dragging_clip_idx;
+        let drag_to = self.drag_hover_target_idx;
         let bounds_cell = self.timeline_bounds.clone();
 
         div()
-            .h(px(210.))
+            .h(px(216.))
             .w_full()
             .bg(rgb(0x0D0F14))
             .border_t_1()
             .border_color(rgb(0x1E222D))
             .flex()
             .flex_col()
-            // 1. Minimal Icon Action Strip
+            // 1. Minimal Icon Action Strip + Zoom In / Zoom Out Controls
             .child(
                 div()
                     .h(px(40.))
@@ -1573,16 +1692,76 @@ impl SkiveEditor {
                                 ))
                             }),
                     )
-                    // Subtle single-line status readout on right
+                    // Right: Status + Timeline Zoom Controls (- | 1.0x | +)
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(rgb(0x9CA3AF))
-                            .truncate()
-                            .child(self.status_text.clone()),
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .max_w(px(340.))
+                                    .text_xs()
+                                    .text_color(rgb(0x9CA3AF))
+                                    .truncate()
+                                    .child(self.status_text.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(icon_only_btn(
+                                        "tl-zoom-out",
+                                        "icons/zoom-out.svg",
+                                        false,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.timeline.zoom_by(1.0 / 1.4);
+                                            this.status_text =
+                                                format!("Timeline zoom: {:.1}x", this.timeline.zoom)
+                                                    .into();
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .child(
+                                        div()
+                                            .id("tl-zoom-reset")
+                                            .px_2()
+                                            .py(px(4.))
+                                            .rounded(px(5.))
+                                            .bg(rgb(0x181B24))
+                                            .border_1()
+                                            .border_color(rgb(0x262B38))
+                                            .text_xs()
+                                            .text_color(if zoom_level > 1.05 {
+                                                rgb(0xFFB020)
+                                            } else {
+                                                rgb(0x9CA3AF)
+                                            })
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.timeline.zoom_reset();
+                                                this.status_text = "Timeline zoom: Fit (1.0x)".into();
+                                                cx.notify();
+                                            }))
+                                            .child(format!("{:.1}x", zoom_level)),
+                                    )
+                                    .child(icon_only_btn(
+                                        "tl-zoom-in",
+                                        "icons/zoom-in.svg",
+                                        zoom_level > 1.05,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.timeline.zoom_by(1.4);
+                                            this.status_text =
+                                                format!("Timeline zoom: {:.1}x", this.timeline.zoom)
+                                                    .into();
+                                            cx.notify();
+                                        }),
+                                    )),
+                            ),
                     ),
             )
-            // 2. Interactive 120Hz GPU Canvas Timeline (supports 1 track OR multi-section + visual Group brackets!)
+            // 2. Interactive 120Hz GPU Canvas Timeline (Zoom + Scroll Pan + Clip Drag-Drop Reorder + Grouping!)
             .child(
                 div()
                     .id("timeline-canvas-wrap")
@@ -1594,30 +1773,21 @@ impl SkiveEditor {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                            this.scrubbing_timeline = true;
-                            if this.is_playing {
-                                this.is_playing = false;
-                                this.audio_player.stop();
-                            }
-                            this.handle_timeline_pointer(
-                                ev.position.x,
-                                ev.modifiers.shift,
-                                true,
-                                cx,
-                            );
+                            this.handle_timeline_mouse_down(ev, cx);
                         }),
                     )
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
-                        if this.scrubbing_timeline {
-                            this.handle_timeline_pointer(ev.position.x, false, false, cx);
-                        }
+                        this.handle_timeline_mouse_move(ev, cx);
                     }))
                     .on_mouse_up(
                         MouseButton::Left,
-                        cx.listener(|this, _: &MouseUpEvent, _, _| {
-                            this.scrubbing_timeline = false;
+                        cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                            this.handle_timeline_mouse_up(cx);
                         }),
                     )
+                    .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _, cx| {
+                        this.handle_timeline_scroll(ev, cx);
+                    }))
                     .child(
                         canvas(
                             move |bounds, _, _| {
@@ -1638,8 +1808,12 @@ impl SkiveEditor {
                                     Default::default(),
                                 ));
 
-                                // Time Ruler (top 20px)
-                                let ruler_h = px(20.);
+                                let t_to_frac = |t: f64| -> f32 {
+                                    ((t - view_start) / vis_dur) as f32
+                                };
+
+                                // Time Ruler (top 22px, scales tick density with zoom!)
+                                let ruler_h = px(22.);
                                 window.paint_quad(fill(
                                     Bounds {
                                         origin: point(ox, oy + ruler_h),
@@ -1647,11 +1821,13 @@ impl SkiveEditor {
                                     },
                                     rgb(0x202533),
                                 ));
-                                for i in 0..=36 {
-                                    let frac = (i as f32) / 36.0;
+                                let ticks = (36.0 * zoom_level.sqrt()).round() as usize;
+                                let ticks = ticks.clamp(36, 96);
+                                for i in 0..=ticks {
+                                    let frac = (i as f32) / (ticks as f32);
                                     let tx = ox + w * frac;
                                     let major = i % 6 == 0;
-                                    let th = if major { px(9.) } else { px(4.) };
+                                    let th = if major { px(10.) } else { px(4.) };
                                     window.paint_quad(fill(
                                         Bounds {
                                             origin: point(tx, oy + ruler_h - th),
@@ -1662,22 +1838,25 @@ impl SkiveEditor {
                                 }
 
                                 let has_ov = !overlays.is_empty();
-                                let main_top = if has_ov { oy + px(60.) } else { oy + px(32.) };
+                                let main_top = if has_ov { oy + px(60.) } else { oy + px(34.) };
                                 let main_h = if has_ov {
-                                    (h - px(70.)).max(px(46.))
+                                    (h - px(74.)).max(px(44.))
                                 } else {
-                                    (h - px(42.)).max(px(64.))
+                                    (h - px(48.)).max(px(62.))
                                 };
 
-                                // Optional Secondary Section Track (Clipchamp Multi-Section Track!)
+                                // Optional Secondary Overlay Section Track
                                 if has_ov {
-                                    let ov_top = oy + px(26.);
-                                    let ov_h = px(26.);
+                                    let ov_top = oy + px(28.);
+                                    let ov_h = px(24.);
                                     for ov in &overlays {
-                                        let sf = (ov.start_secs / total_dur).clamp(0.0, 1.0) as f32;
-                                        let ef = (ov.end_secs / total_dur).clamp(0.0, 1.0) as f32;
+                                        let sf = t_to_frac(ov.start_secs).clamp(0.0, 1.0);
+                                        let ef = t_to_frac(ov.end_secs).clamp(0.0, 1.0);
+                                        if ef <= sf + 0.002 {
+                                            continue;
+                                        }
                                         let bx = ox + w * sf;
-                                        let bw = (w * (ef - sf)).max(px(12.));
+                                        let bw = (w * (ef - sf)).max(px(10.));
                                         let mut bg_c = rgb(ov.accent_rgb);
                                         bg_c.a = 0.28;
                                         window.paint_quad(quad(
@@ -1698,19 +1877,33 @@ impl SkiveEditor {
                                     }
                                 }
 
-                                // Main Video Section Clips + Group Link Brackets
+                                // Main Video Section Clips (with Zoom Clipping + Drag-and-Drop Reorder Feedback!)
                                 let mut acc_t = 0.0;
                                 let mut group_spans: Vec<(u32, Pixels, Pixels)> = Vec::new();
+                                let mut drop_indicator_x: Option<Pixels> = None;
 
-                                for clip in &clips {
+                                for (idx, clip) in clips.iter().enumerate() {
                                     let dur = clip.duration();
-                                    let sf = (acc_t / total_dur) as f32;
-                                    let wf = (dur / total_dur) as f32;
-                                    acc_t += dur;
+                                    let clip_t0 = acc_t;
+                                    let clip_t1 = acc_t + dur;
+                                    acc_t = clip_t1;
+
+                                    let sf_raw = t_to_frac(clip_t0);
+                                    let ef_raw = t_to_frac(clip_t1);
+                                    if ef_raw <= 0.0 || sf_raw >= 1.0 {
+                                        continue;
+                                    }
+                                    let sf = sf_raw.clamp(0.0, 1.0);
+                                    let ef = ef_raw.clamp(0.0, 1.0);
 
                                     let cx_start = ox + w * sf + px(2.);
-                                    let cw = (w * wf - px(4.)).max(px(6.));
+                                    let cw = (w * (ef - sf) - px(4.)).max(px(6.));
                                     let is_sel = selected_ids.contains(&clip.id);
+                                    let is_dragged = drag_from == Some(idx) && drag_to.is_some();
+
+                                    if drag_to == Some(idx) && drag_from != Some(idx) {
+                                        drop_indicator_x = Some(cx_start - px(2.));
+                                    }
 
                                     if let Some(gid) = clip.group_id {
                                         if let Some(last) =
@@ -1723,8 +1916,16 @@ impl SkiveEditor {
                                     }
 
                                     let mut fill_col = rgb(clip.accent_rgb);
-                                    fill_col.a = if is_sel { 0.25 } else { 0.13 };
-                                    let border_col = if is_sel {
+                                    fill_col.a = if is_dragged {
+                                        0.42
+                                    } else if is_sel {
+                                        0.25
+                                    } else {
+                                        0.13
+                                    };
+                                    let border_col = if is_dragged {
+                                        rgb(0xFFFFFF)
+                                    } else if is_sel {
                                         rgb(clip.accent_rgb)
                                     } else {
                                         rgb(0x2D3343)
@@ -1737,12 +1938,12 @@ impl SkiveEditor {
                                         },
                                         px(6.),
                                         fill_col,
-                                        px(if is_sel { 2.0 } else { 1.0 }),
+                                        px(if is_sel || is_dragged { 2.0 } else { 1.0 }),
                                         border_col,
                                         Default::default(),
                                     ));
 
-                                    // Clean centered audio waveform bars
+                                    // Scaled GPU waveform peaks (expand cleanly as you zoom in!)
                                     let n_peaks = clip.peaks.len().max(1);
                                     let avail_w = f32::from(cw) - 10.0;
                                     if avail_w > 8.0 {
@@ -1769,7 +1970,7 @@ impl SkiveEditor {
                                     }
                                 }
 
-                                // Draw Unified Group Link Bracket Bar across grouped sections!
+                                // Unified Group Link Bracket Bar across grouped clips
                                 for (_gid, gx_start, gx_end) in group_spans {
                                     let gw = (gx_end - gx_start).max(px(8.));
                                     window.paint_quad(quad(
@@ -1785,27 +1986,57 @@ impl SkiveEditor {
                                     ));
                                 }
 
-                                // Laser-Amber Playhead
-                                let ph_frac = (playhead / total_dur).clamp(0.0, 1.0) as f32;
-                                let ph_x = ox + w * ph_frac;
-                                window.paint_quad(fill(
-                                    Bounds {
-                                        origin: point(ph_x - px(1.), oy),
-                                        size: size(px(2.), h),
-                                    },
-                                    rgb(0xFF5A1F),
-                                ));
-                                window.paint_quad(quad(
-                                    Bounds {
-                                        origin: point(ph_x - px(5.), oy),
-                                        size: size(px(10.), px(10.)),
-                                    },
-                                    px(3.),
-                                    rgb(0xFF5A1F),
-                                    px(0.),
-                                    gpui::transparent_black(),
-                                    Default::default(),
-                                ));
+                                // Glowing Drop Insertion Seam while dragging a clip!
+                                if let Some(dx) = drop_indicator_x {
+                                    window.paint_quad(fill(
+                                        Bounds {
+                                            origin: point(dx, main_top - px(4.)),
+                                            size: size(px(3.5), main_h + px(8.)),
+                                        },
+                                        rgb(0xFFFFFF),
+                                    ));
+                                }
+
+                                // Zoom Viewport Mini Scrollbar Indicator along bottom edge when zoomed in
+                                if zoom_level > 1.02 {
+                                    let sb_left = (view_start / total_dur).clamp(0.0, 1.0) as f32;
+                                    let sb_width = (vis_dur / total_dur).clamp(0.04, 1.0) as f32;
+                                    window.paint_quad(quad(
+                                        Bounds {
+                                            origin: point(ox + w * sb_left, oy + h - px(6.)),
+                                            size: size(w * sb_width, px(4.)),
+                                        },
+                                        px(2.),
+                                        rgb(0x3B4256),
+                                        px(0.),
+                                        gpui::transparent_black(),
+                                        Default::default(),
+                                    ));
+                                }
+
+                                // Laser-Amber Playhead (only painted if within visible zoomed window)
+                                let ph_frac = t_to_frac(playhead);
+                                if (-0.01..=1.01).contains(&ph_frac) {
+                                    let ph_x = ox + w * ph_frac.clamp(0.0, 1.0);
+                                    window.paint_quad(fill(
+                                        Bounds {
+                                            origin: point(ph_x - px(1.), oy),
+                                            size: size(px(2.), h),
+                                        },
+                                        rgb(0xFF5A1F),
+                                    ));
+                                    window.paint_quad(quad(
+                                        Bounds {
+                                            origin: point(ph_x - px(5.), oy),
+                                            size: size(px(10.), px(10.)),
+                                        },
+                                        px(3.),
+                                        rgb(0xFF5A1F),
+                                        px(0.),
+                                        gpui::transparent_black(),
+                                        Default::default(),
+                                    ));
+                                }
                             },
                         )
                         .size_full(),
@@ -1982,6 +2213,7 @@ impl Render for SkiveEditor {
                     self.timeline.playhead_secs = 0.0;
                     self.sync_audio_playback();
                 }
+                self.timeline.ensure_playhead_visible();
             }
             self.request_frame_if_needed(cx);
             window.request_animation_frame();
@@ -2023,6 +2255,21 @@ impl Render for SkiveEditor {
             .on_action(
                 cx.listener(|this, _: &CheckUpdates, _, cx| this.trigger_manual_update_check(cx)),
             )
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
+                this.timeline.zoom_by(1.4);
+                this.status_text = format!("Timeline zoom: {:.1}x", this.timeline.zoom).into();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| {
+                this.timeline.zoom_by(1.0 / 1.4);
+                this.status_text = format!("Timeline zoom: {:.1}x", this.timeline.zoom).into();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| {
+                this.timeline.zoom_reset();
+                this.status_text = "Timeline zoom: Fit (1.0x)".into();
+                cx.notify();
+            }))
             .on_drop(cx.listener(|this, external: &ExternalPaths, _, cx| {
                 if let Some(first) = external.paths().first() {
                     this.load_video_path(first.clone(), cx);
@@ -2082,6 +2329,12 @@ fn main() {
                 KeyBinding::new("shift-right", SkipForward30, Some("SkiveEditor")),
                 KeyBinding::new("backspace", RippleDelete, Some("SkiveEditor")),
                 KeyBinding::new("delete", RippleDelete, Some("SkiveEditor")),
+                KeyBinding::new("ctrl-=", ZoomIn, Some("SkiveEditor")),
+                KeyBinding::new("cmd-=", ZoomIn, Some("SkiveEditor")),
+                KeyBinding::new("ctrl--", ZoomOut, Some("SkiveEditor")),
+                KeyBinding::new("cmd--", ZoomOut, Some("SkiveEditor")),
+                KeyBinding::new("ctrl-0", ZoomReset, Some("SkiveEditor")),
+                KeyBinding::new("cmd-0", ZoomReset, Some("SkiveEditor")),
             ]);
 
             cx.set_menus(vec![

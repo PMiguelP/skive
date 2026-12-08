@@ -116,6 +116,38 @@ impl AudioPreviewPlayer {
             }
         }
 
+        // Windows built-in native audio fallback (`System.Windows.Media.MediaPlayer` via STA PowerShell)
+        // Works on MP4, MOV, M4A, MP3, WAV, WMV on Windows 10/11 with zero external dependencies!
+        #[cfg(target_os = "windows")]
+        {
+            let ps_audio = r#"
+Add-Type -AssemblyName PresentationCore
+$p = New-Object System.Windows.Media.MediaPlayer
+$p.Volume = [double]$args[2]
+$p.Open([Uri]::new($args[0]))
+$deadline = (Get-Date).AddSeconds(4)
+while (-not $p.NaturalDuration.HasTimeSpan -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 30 }
+$p.Position = [TimeSpan]::FromSeconds([double]$args[1])
+$p.Play()
+$rem = if ($p.NaturalDuration.HasTimeSpan) { [Math]::Max(1, [int]($p.NaturalDuration.TimeSpan.TotalSeconds - [double]$args[1]) + 1) } else { 3600 }
+Start-Sleep -Seconds $rem
+$p.Close()
+"#;
+            let mut cmd = Command::new("powershell.exe");
+            configure_no_window(&mut cmd);
+            cmd.args(["-STA", "-NoProfile", "-NonInteractive", "-Command", ps_audio])
+                .arg(media_path)
+                .arg(format!("{:.2}", start_secs.max(0.0)))
+                .arg(format!("{:.2}", volume.clamp(0.0, 1.0)))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            if let Ok(child) = cmd.spawn() {
+                self.child = Some(child);
+                return;
+            }
+        }
+
         // macOS built-in fallback (`afplay`) for audio or companion `.wav` track
         #[cfg(target_os = "macos")]
         {
@@ -547,7 +579,65 @@ pub fn extract_frame_png_bytes(video_path: &Path, time_secs: f64) -> Result<Vec<
         }
     }
 
-    // 2. macOS AVFoundation fallback (reads into memory and immediately deletes transient file)
+    // 2. Windows built-in Media Foundation frame extractor (WPF MediaPlayer + RenderTargetBitmap)
+    // Enables real MP4/MOV/WMV video previews on Windows 10/11 even without FFmpeg installed!
+    #[cfg(target_os = "windows")]
+    {
+        let tmp_out = cache_dir().join(format!(
+            "tmp_frame_{}_{}.png",
+            std::process::id(),
+            (time_secs.max(0.0) * 1000.0) as u64
+        ));
+        let ps_frame = r#"
+Add-Type -AssemblyName PresentationCore
+Add-Type -AssemblyName WindowsBase
+$mp = New-Object System.Windows.Media.MediaPlayer
+$mp.Volume = 0
+$mp.ScrubbingEnabled = $true
+$mp.Open([Uri]::new($args[0]))
+$deadline = (Get-Date).AddSeconds(5)
+while (($mp.NaturalVideoWidth -eq 0) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 35 }
+if ($mp.NaturalVideoWidth -le 0) { $mp.Close(); exit 2 }
+$mp.Position = [TimeSpan]::FromSeconds([double]$args[1])
+$mp.Play()
+Start-Sleep -Milliseconds 160
+$mp.Pause()
+$w = [Math]::Min($mp.NaturalVideoWidth, 1280)
+$h = [Math]::Max(1, [int]([Math]::Round($w * ($mp.NaturalVideoHeight / [double]$mp.NaturalVideoWidth))))
+$dv = New-Object System.Windows.Media.DrawingVisual
+$dc = $dv.RenderOpen()
+$dc.DrawVideo($mp, (New-Object System.Windows.Rect(0, 0, $w, $h)))
+$dc.Close()
+$rtb = New-Object System.Windows.Media.Imaging.RenderTargetBitmap($w, $h, 96, 96, [System.Windows.Media.PixelFormats]::Pbgra32)
+$rtb.Render($dv)
+$enc = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
+$enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($rtb))
+$fs = [System.IO.File]::Create($args[2])
+$enc.Save($fs)
+$fs.Close()
+$mp.Close()
+"#;
+        let mut cmd = Command::new("powershell.exe");
+        configure_no_window(&mut cmd);
+        let status = cmd
+            .args(["-STA", "-NoProfile", "-NonInteractive", "-Command", ps_frame])
+            .arg(video_path)
+            .arg(format!("{:.3}", time_secs.max(0.0)))
+            .arg(&tmp_out)
+            .output()
+            .context("Failed to run Windows Media Foundation frame extractor")?;
+
+        if status.status.success() && tmp_out.exists() {
+            let bytes = fs::read(&tmp_out).unwrap_or_default();
+            let _ = fs::remove_file(&tmp_out);
+            if !bytes.is_empty() {
+                return Ok(bytes);
+            }
+        }
+        let _ = fs::remove_file(&tmp_out);
+    }
+
+    // 3. macOS AVFoundation fallback (reads into memory and immediately deletes transient file)
     #[cfg(target_os = "macos")]
     {
         let tmp_out = cache_dir().join(format!(

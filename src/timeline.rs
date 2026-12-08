@@ -48,6 +48,8 @@ pub struct TimelineState {
     pub playhead_secs: f64,
     pub in_point: f64,
     pub out_point: f64,
+    pub zoom: f64,
+    pub view_start_secs: f64,
     next_id: u64,
     next_group_id: u32,
     undo_stack: Vec<Snapshot>,
@@ -95,6 +97,8 @@ impl TimelineState {
             playhead_secs: 6.0,
             in_point: 0.0,
             out_point: 45.0,
+            zoom: 1.0,
+            view_start_secs: 0.0,
             next_id: 10,
             next_group_id: 2,
             undo_stack: Vec::with_capacity(MAX_UNDO_HISTORY),
@@ -121,6 +125,74 @@ impl TimelineState {
         self.playhead_secs = 0.0;
         self.in_point = 0.0;
         self.out_point = dur;
+        self.zoom = 1.0;
+        self.view_start_secs = 0.0;
+    }
+
+    pub fn visible_duration(&self) -> f64 {
+        (self.total_duration() / self.zoom.clamp(1.0, 16.0)).max(0.25)
+    }
+
+    pub fn max_view_start(&self) -> f64 {
+        (self.total_duration() - self.visible_duration()).max(0.0)
+    }
+
+    pub fn clamp_viewport(&mut self) {
+        self.zoom = self.zoom.clamp(1.0, 16.0);
+        self.view_start_secs = self.view_start_secs.clamp(0.0, self.max_view_start());
+    }
+
+    /// Zooms smoothly centered around the playhead so the active cut stays locked in view.
+    pub fn zoom_by(&mut self, factor: f64) {
+        let old_vis = self.visible_duration();
+        let anchor_frac = ((self.playhead_secs - self.view_start_secs) / old_vis).clamp(0.0, 1.0);
+        self.zoom = (self.zoom * factor).clamp(1.0, 16.0);
+        let new_vis = self.visible_duration();
+        self.view_start_secs = self.playhead_secs - anchor_frac * new_vis;
+        self.clamp_viewport();
+    }
+
+    pub fn zoom_reset(&mut self) {
+        self.zoom = 1.0;
+        self.view_start_secs = 0.0;
+    }
+
+    pub fn pan_by_fraction(&mut self, delta_frac: f64) {
+        let shift = delta_frac * self.visible_duration();
+        self.view_start_secs += shift;
+        self.clamp_viewport();
+    }
+
+    pub fn ensure_playhead_visible(&mut self) {
+        let vis = self.visible_duration();
+        if self.playhead_secs < self.view_start_secs {
+            self.view_start_secs = self.playhead_secs;
+        } else if self.playhead_secs > self.view_start_secs + vis {
+            self.view_start_secs = self.playhead_secs - vis * 0.85;
+        }
+        self.clamp_viewport();
+    }
+
+    pub fn viewport_frac_to_time(&self, frac: f32) -> f64 {
+        (self.view_start_secs + (frac.clamp(0.0, 1.0) as f64) * self.visible_duration())
+            .clamp(0.0, self.total_duration())
+    }
+
+    pub fn clip_index_at_time(&self, timeline_t: f64) -> Option<usize> {
+        self.timeline_to_source(timeline_t).map(|(idx, _, _)| idx)
+    }
+
+    /// Drag-and-drop reorder of a clip segment on the magnetic timeline with Undo support.
+    pub fn move_clip(&mut self, from_idx: usize, to_idx: usize) -> bool {
+        if from_idx >= self.clips.len() || to_idx >= self.clips.len() || from_idx == to_idx {
+            return false;
+        }
+        self.push_undo();
+        let clip = self.clips.remove(from_idx);
+        let moved_id = clip.id;
+        self.clips.insert(to_idx, clip);
+        self.selected_ids = vec![moved_id];
+        true
     }
 
     pub fn total_duration(&self) -> f64 {
@@ -462,5 +534,15 @@ mod tests {
         assert_eq!(tl.clips.len(), 4);
         assert!(tl.undo());
         assert_eq!(tl.clips.len(), 3);
+
+        // Zoom in/out & clip drag-drop reorder
+        tl.zoom_by(2.0);
+        assert!((tl.zoom - 2.0).abs() < 1e-6);
+        assert!((tl.visible_duration() - 22.5).abs() < 1e-6);
+        let first_id = tl.clips[0].id;
+        assert!(tl.move_clip(0, 2));
+        assert_eq!(tl.clips[2].id, first_id);
+        assert!(tl.undo());
+        assert_eq!(tl.clips[0].id, first_id);
     }
 }
