@@ -126,12 +126,18 @@ impl TimelineState {
         }
     }
 
-    pub fn load_single_source(&mut self, file_name: &str, duration_secs: f64) {
+    pub fn load_single_source(
+        &mut self,
+        file_name: &str,
+        duration_secs: f64,
+        real_peaks: Option<Arc<[f32]>>,
+    ) {
         self.undo_stack.clear();
         self.overlays.clear();
         let dur = duration_secs.max(0.5);
         let id = self.next_id;
         self.next_id += 1;
+        let peaks = real_peaks.unwrap_or_else(|| synth_peaks(file_name.len() as u64 + 19, 180));
         self.clips = vec![ClipSegment {
             id,
             name: SharedString::from(file_name.to_string()),
@@ -140,7 +146,7 @@ impl TimelineState {
             accent_rgb: 0xFF5A1F,
             group_id: None,
             muted: false,
-            peaks: synth_peaks(file_name.len() as u64 + 19, 180),
+            peaks,
         }];
         self.selected_ids = vec![id];
         self.playhead_secs = 0.0;
@@ -148,6 +154,15 @@ impl TimelineState {
         self.out_point = dur;
         self.zoom = 1.0;
         self.view_start_secs = 0.0;
+    }
+
+    /// Returns the ordered list of `(source_start, source_end)` clip segments for multi-clip concat export!
+    pub fn export_segments(&self) -> Vec<(f64, f64)> {
+        self.clips
+            .iter()
+            .filter(|c| c.source_end > c.source_start + 0.05)
+            .map(|c| (c.source_start, c.source_end))
+            .collect()
     }
 
     pub fn visible_duration(&self) -> f64 {
@@ -412,24 +427,6 @@ impl TimelineState {
             cursor += dur;
         }
         None
-    }
-
-    pub fn active_export_source_range(&self) -> (f64, f64) {
-        let start_src = self
-            .timeline_to_source(self.in_point)
-            .map(|(_, _, t)| t)
-            .unwrap_or(0.0);
-        let end_src = self
-            .timeline_to_source(self.out_point)
-            .map(|(_, _, t)| t)
-            .unwrap_or_else(|| self.total_duration());
-        if end_src > start_src + 0.05 {
-            (start_src, end_src)
-        } else if let Some(first) = self.clips.first() {
-            (first.source_start, first.source_end)
-        } else {
-            (0.0, self.total_duration())
-        }
     }
 
     pub fn split_at_playhead(&mut self) -> bool {

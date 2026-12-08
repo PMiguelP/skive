@@ -1,5 +1,6 @@
 use anyhow::{bail, Context, Result};
-use gpui::{App, Image, ImageFormat};
+use gpui::{App, Image, ImageFormat, RenderImage};
+use smallvec::SmallVec;
 use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
@@ -78,13 +79,20 @@ impl BoundedFrameCache {
     }
 }
 
-/// Continuous real-time video playback decoder streaming live JPEG frames into GPUI at up to 24 FPS.
-/// Uses a single persistent FFmpeg MJPEG stdout pipe (Windows + macOS) OR a single persistent
-/// Windows Media Foundation (`MediaPlayer` + `RenderTargetBitmap`) streamer when FFmpeg isn't installed.
+/// Live decoded frame delivered directly to GPUI without re-encoding overhead.
+pub enum LiveFrame {
+    /// Zero-conversion raw BGRA GPU texture ready for DirectX 11 / Metal `RenderImage`!
+    DirectBgra(Arc<RenderImage>),
+    /// Fallback encoded JPEG frame (used when FFmpeg isn't installed on Windows).
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    Encoded(ImageFormat, Vec<u8>),
+}
+
+/// Continuous real-time video playback decoder streaming live BGRA `RenderImage` frames into GPUI at up to 30–60 FPS.
 /// Holds strictly 1 latest frame slot in RAM (zero memory growth on 15-min or 2-hour videos) and cleans up on `Drop`.
 pub struct LiveVideoStream {
     stop_flag: Arc<AtomicBool>,
-    latest_frame: Arc<Mutex<Option<(ImageFormat, Vec<u8>)>>>,
+    latest_frame: Arc<Mutex<Option<LiveFrame>>>,
     child: Arc<Mutex<Option<Child>>>,
 }
 
@@ -110,11 +118,18 @@ impl LiveVideoStream {
         }
     }
 
-    pub fn take_latest_frame(&self) -> Option<(ImageFormat, Vec<u8>)> {
+    pub fn take_latest_frame(&self) -> Option<LiveFrame> {
         self.latest_frame.lock().ok()?.take()
     }
 
-    pub fn start(&mut self, media_path: &Path, start_secs: f64, speed: f64) {
+    pub fn start(
+        &mut self,
+        media_path: &Path,
+        start_secs: f64,
+        speed: f64,
+        src_width: u32,
+        src_height: u32,
+    ) {
         self.stop();
         self.stop_flag = Arc::new(AtomicBool::new(false));
         let stop = self.stop_flag.clone();
@@ -122,11 +137,17 @@ impl LiveVideoStream {
         let child_arc = self.child.clone();
         let path_owned = media_path.to_path_buf();
 
-        // 1. High-Performance Cross-Platform Path: Single persistent FFmpeg MJPEG pipe (24 FPS live!)
+        // Compute clean even target dimensions preserving aspect ratio (max 960px wide for instant GPU upload)
+        let sw = src_width.max(2) as f64;
+        let sh = src_height.max(2) as f64;
+        let out_w = ((sw.min(960.0) / 2.0).round() as u32 * 2).max(2);
+        let out_h = (((out_w as f64 * (sh / sw)) / 2.0).round() as u32 * 2).max(2);
+
+        // 1. High-Performance Cross-Platform Path: Zero-Conversion Direct BGRA -> `gpui::RenderImage` (30–60 FPS!)
         if let Some(ffmpeg) = find_tool("ffmpeg") {
             let mut cmd = Command::new(ffmpeg);
             configure_no_window(&mut cmd);
-            let target_fps = (24.0 * speed.clamp(0.5, 2.0)).round() as u32;
+            let target_fps = (30.0 * speed.clamp(0.5, 2.0)).round() as u32;
             cmd.args([
                 "-re",
                 "-loglevel",
@@ -139,13 +160,11 @@ impl LiveVideoStream {
             .args([
                 "-an",
                 "-vf",
-                &format!("scale=960:-2:flags=fast_bilinear,fps={target_fps}"),
+                &format!("scale={out_w}:{out_h}:flags=fast_bilinear,fps={target_fps}"),
                 "-f",
-                "image2pipe",
-                "-vcodec",
-                "mjpeg",
-                "-q:v",
-                "6",
+                "rawvideo",
+                "-pix_fmt",
+                "bgra",
                 "-",
             ])
             .stdin(Stdio::null())
@@ -157,29 +176,20 @@ impl LiveVideoStream {
                     if let Ok(mut g) = child_arc.lock() {
                         *g = Some(spawned);
                     }
+                    let frame_bytes = (out_w as usize) * (out_h as usize) * 4;
                     std::thread::spawn(move || {
-                        let mut read_buf = [0u8; 32 * 1024];
-                        let mut acc = Vec::with_capacity(128 * 1024);
                         while !stop.load(Ordering::Relaxed) {
-                            match stdout.read(&mut read_buf) {
-                                Ok(0) | Err(_) => break,
-                                Ok(n) => {
-                                    acc.extend_from_slice(&read_buf[..n]);
-                                    // Extract complete JPEG frames bounded by SOI (0xFF 0xD8) and EOI (0xFF 0xD9)
-                                    while let Some(eoi) = find_jpeg_eoi(&acc) {
-                                        let frame_end = eoi + 2;
-                                        if let Some(soi) = find_jpeg_soi(&acc[..frame_end]) {
-                                            let jpeg = acc[soi..frame_end].to_vec();
-                                            if let Ok(mut guard) = slot.lock() {
-                                                *guard = Some((ImageFormat::Jpeg, jpeg));
-                                            }
-                                        }
-                                        acc.drain(..frame_end);
-                                    }
-                                    // Safety cap so malformed streams can never grow unboundedly
-                                    if acc.len() > 2 * 1024 * 1024 {
-                                        acc.clear();
-                                    }
+                            let mut bgra = vec![0u8; frame_bytes];
+                            if stdout.read_exact(&mut bgra).is_err() {
+                                break;
+                            }
+                            if let Some(img_buf) = image::RgbaImage::from_raw(out_w, out_h, bgra) {
+                                let render_img = Arc::new(RenderImage::new(SmallVec::from_elem(
+                                    image::Frame::new(img_buf),
+                                    1,
+                                )));
+                                if let Ok(mut guard) = slot.lock() {
+                                    *guard = Some(LiveFrame::DirectBgra(render_img));
                                 }
                             }
                         }
@@ -258,7 +268,7 @@ while ($true) {
                                     if bytes.starts_with(&[0xFF, 0xD8]) {
                                         last_mod = modified;
                                         if let Ok(mut guard) = slot.lock() {
-                                            *guard = Some((ImageFormat::Jpeg, bytes));
+                                            *guard = Some(LiveFrame::Encoded(ImageFormat::Jpeg, bytes));
                                         }
                                     }
                                 }
@@ -278,14 +288,6 @@ impl Drop for LiveVideoStream {
     fn drop(&mut self) {
         self.stop();
     }
-}
-
-fn find_jpeg_soi(buf: &[u8]) -> Option<usize> {
-    buf.windows(2).position(|w| w[0] == 0xFF && w[1] == 0xD8)
-}
-
-fn find_jpeg_eoi(buf: &[u8]) -> Option<usize> {
-    buf.windows(2).position(|w| w[0] == 0xFF && w[1] == 0xD9)
 }
 
 /// Manages real-time audio preview subprocesses cleanly across Windows (`ffplay.exe` / native WPF `MediaPlayer`)
@@ -1191,6 +1193,210 @@ fn write_pleasant_demo_wav(path: &Path, duration_secs: u32) -> Result<()> {
     Ok(())
 }
 
+/// Multi-clip timeline concat exporter: stitches split, ripple-deleted, and drag-and-drop reordered
+/// clips together in exact timeline order (lossless stream-copy concat OR H.264/HEVC transcode)!
+pub fn export_timeline_clips(
+    source_path: &Path,
+    output_path: &Path,
+    segments: &[(f64, f64)],
+    preset: ExportPreset,
+    muted: bool,
+    volume: f32,
+) -> Result<ExportReceipt> {
+    if segments.is_empty() {
+        bail!("No clips on timeline to export");
+    }
+    if segments.len() == 1 {
+        return export_trim(
+            source_path,
+            output_path,
+            segments[0].0,
+            segments[0].1,
+            preset,
+            muted,
+            volume,
+        );
+    }
+
+    let timer = Instant::now();
+
+    // 1. Cross-platform FFmpeg Multi-Clip Concat (Lossless segment copy + concat demuxer OR filter_complex!)
+    if let Some(ffmpeg) = find_tool("ffmpeg") {
+        let work_dir = cache_dir().join(format!("concat_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&work_dir);
+        fs::create_dir_all(&work_dir)?;
+
+        let ext = source_path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("mp4");
+        let mut list_body = String::new();
+
+        for (i, (start, end)) in segments.iter().enumerate() {
+            let seg_path = work_dir.join(format!("seg_{i:03}.{ext}"));
+            let dur = (*end - *start).max(0.05);
+            let mut cut_cmd = Command::new(&ffmpeg);
+            configure_no_window(&mut cut_cmd);
+            cut_cmd
+                .arg("-y")
+                .arg("-ss")
+                .arg(format!("{:.3}", start.max(0.0)))
+                .arg("-i")
+                .arg(source_path)
+                .arg("-t")
+                .arg(format!("{:.3}", dur));
+
+            if preset == ExportPreset::LosslessFast {
+                cut_cmd.args(["-c:v", "copy"]);
+                if muted {
+                    cut_cmd.arg("-an");
+                } else {
+                    cut_cmd.args(["-c:a", "copy"]);
+                }
+            } else {
+                let vcodec = if preset == ExportPreset::StudioHq {
+                    "libx265"
+                } else {
+                    "libx264"
+                };
+                cut_cmd.args(["-c:v", vcodec, "-preset", "veryfast", "-crf", "20"]);
+                if muted {
+                    cut_cmd.arg("-an");
+                } else {
+                    cut_cmd.args([
+                        "-c:a",
+                        "aac",
+                        "-af",
+                        &format!("volume={:.2}", volume.clamp(0.0, 1.5)),
+                    ]);
+                }
+            }
+            cut_cmd
+                .args(["-avoid_negative_ts", "make_zero"])
+                .arg(&seg_path);
+            let st = cut_cmd.output().context("Failed cutting concat segment")?;
+            if !st.status.success() {
+                let _ = fs::remove_dir_all(&work_dir);
+                bail!(
+                    "Segment {i} cut failed: {}",
+                    String::from_utf8_lossy(&st.stderr)
+                );
+            }
+            let escaped = seg_path.to_string_lossy().replace('\'', "'\\''");
+            list_body.push_str(&format!("file '{escaped}'\n"));
+        }
+
+        let list_file = work_dir.join("concat_list.txt");
+        fs::write(&list_file, list_body)?;
+
+        let mut join_cmd = Command::new(&ffmpeg);
+        configure_no_window(&mut join_cmd);
+        let st = join_cmd
+            .args(["-y", "-f", "concat", "-safe", "0", "-i"])
+            .arg(&list_file)
+            .args(["-c", "copy"])
+            .arg(output_path)
+            .output()
+            .context("Failed stitching segments")?;
+
+        let _ = fs::remove_dir_all(&work_dir);
+        if !st.status.success() {
+            bail!(
+                "Multi-clip concat failed: {}",
+                String::from_utf8_lossy(&st.stderr)
+            );
+        }
+
+        let elapsed_ms = timer.elapsed().as_millis();
+        let output_bytes = fs::metadata(output_path).map(|m| m.len()).unwrap_or(0);
+        return Ok(ExportReceipt {
+            output_path: output_path.to_path_buf(),
+            elapsed_ms,
+            output_bytes,
+            engine_used: format!("FFmpeg Multi-Clip Concat ({} clips)", segments.len()),
+            preset,
+        });
+    }
+
+    // 2. macOS Native Multi-Clip Concat via `AVMutableComposition` (zero external tools!)
+    #[cfg(target_os = "macos")]
+    {
+        let ranges_arg = segments
+            .iter()
+            .map(|(s, e)| format!("{:.3}:{:.3}", s.max(0.0), (*e - *s).max(0.05)))
+            .collect::<Vec<_>>()
+            .join(",");
+        let av_preset = match preset {
+            ExportPreset::LosslessFast => "AVAssetExportPresetPassthrough",
+            ExportPreset::UniversalMp4 => "AVAssetExportPreset1920x1080",
+            ExportPreset::StudioHq => "AVAssetExportPresetHEVCHighestQuality",
+        };
+        let swift_concat = r#"
+import Foundation
+import AVFoundation
+
+let srcPath = CommandLine.arguments[1]
+let outPath = CommandLine.arguments[2]
+let rangesStr = CommandLine.arguments[3]
+let presetName = CommandLine.arguments[4]
+
+let asset = AVURLAsset(url: URL(fileURLWithPath: srcPath))
+let comp = AVMutableComposition()
+var cursor = CMTime.zero
+
+for item in rangesStr.split(separator: ",") {
+    let parts = item.split(separator: ":")
+    guard parts.count == 2, let s = Double(parts[0]), let d = Double(parts[1]) else { continue }
+    let range = CMTimeRange(start: CMTime(seconds: s, preferredTimescale: 600), duration: CMTime(seconds: d, preferredTimescale: 600))
+    try comp.insertTimeRange(range, of: asset, at: cursor)
+    cursor = CMTimeAdd(cursor, range.duration)
+}
+
+let outURL = URL(fileURLWithPath: outPath)
+try? FileManager.default.removeItem(at: outURL)
+guard let session = AVAssetExportSession(asset: comp, presetName: presetName) else { exit(2) }
+session.outputURL = outURL
+session.outputFileType = outPath.lowercased().hasSuffix(".mp4") ? .mp4 : .mov
+let sem = DispatchSemaphore(value: 0)
+session.exportAsynchronously { sem.signal() }
+sem.wait()
+if session.status != .completed {
+    fputs("\(session.error?.localizedDescription ?? "export failed")\n", stderr)
+    exit(3)
+}
+"#;
+        let out = Command::new("/usr/bin/swift")
+            .arg("-e")
+            .arg(swift_concat)
+            .arg(source_path)
+            .arg(output_path)
+            .arg(&ranges_arg)
+            .arg(av_preset)
+            .output()
+            .context("Failed to run macOS AVMutableComposition concat")?;
+        if !out.status.success() {
+            bail!(
+                "AVMutableComposition concat failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        let elapsed_ms = timer.elapsed().as_millis();
+        let output_bytes = fs::metadata(output_path).map(|m| m.len()).unwrap_or(0);
+        return Ok(ExportReceipt {
+            output_path: output_path.to_path_buf(),
+            elapsed_ms,
+            output_bytes,
+            engine_used: format!("AVMutableComposition ({} clips)", segments.len()),
+            preset,
+        });
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        bail!("Install FFmpeg once (`winget install Gyan.FFmpeg`) for multi-clip concat export on Windows")
+    }
+}
+
 pub fn export_trim(
     source_path: &Path,
     output_path: &Path,
@@ -1376,17 +1582,16 @@ mod tests {
         let (_fmt, bytes) = extract_frame_bytes(&mov, 12.0).expect("should extract preview frame");
         assert!(bytes.len() > 64);
 
-        let cut_out = cache_dir().join("skive_test_lossless_v3.mov");
-        let receipt = export_trim(
+        let cut_out = cache_dir().join("skive_test_concat_v4.mov");
+        let receipt = export_timeline_clips(
             &mov,
             &cut_out,
-            2.0,
-            12.0,
+            &[(1.0, 4.0), (10.0, 14.0)],
             ExportPreset::LosslessFast,
             false,
             1.0,
         )
-        .expect("should lossless-trim");
+        .expect("should lossless-concat 2 split clips");
         assert!(cut_out.exists());
         assert!(receipt.output_bytes > 1024);
         cleanup_cache_dir();

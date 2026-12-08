@@ -7,9 +7,13 @@ description = "SKIVE — Zero-copy lossless & GPU-accelerated video editor built
 
 [dependencies]
 anyhow = "1.0"
+cpal = "0.15"
 gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+image = { version = "0.25", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+smallvec = "1"
+symphonia = { version = "0.5", features = ["aac", "isomp4", "mp3", "pcm", "wav", "mkv", "vorbis", "flac"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

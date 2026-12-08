@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod audio;
 mod media;
 mod timeline;
 mod updater;
@@ -16,14 +17,15 @@ use gpui::{
     actions, canvas, div, fill, img, point, prelude::*, px, quad, rgb, rgba, size, svg, App,
     Application, AssetSource, Bounds, Context, ExternalPaths, FocusHandle, Image, ImageFormat,
     KeyBinding, Menu, MenuItem, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, PathPromptOptions, Pixels, ScrollWheelEvent, SharedString, TitlebarOptions, Window,
-    WindowBounds, WindowOptions,
+    ObjectFit, PathPromptOptions, Pixels, RenderImage, ScrollWheelEvent, SharedString,
+    TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 
+use crate::audio::{extract_real_waveform_peaks, NativeAudioEngine};
 use crate::media::{
-    cleanup_cache_dir, export_trim, extract_frame_bytes, format_bytes, format_clock,
+    cleanup_cache_dir, export_timeline_clips, extract_frame_bytes, format_bytes, format_clock,
     generate_demo_mov, gpu_backend_label, probe_video, AudioPreviewPlayer, BoundedFrameCache,
-    ExportPreset, ExportReceipt, LiveVideoStream, MediaProbe,
+    ExportPreset, ExportReceipt, LiveFrame, LiveVideoStream, MediaProbe,
 };
 use crate::timeline::TimelineState;
 use crate::updater::{
@@ -111,16 +113,18 @@ struct SkiveEditor {
     frame_cache: BoundedFrameCache,
     current_frame_image: Option<Arc<Image>>,
     live_stream_frame: Option<Arc<Image>>,
+    live_render_image: Option<Arc<RenderImage>>,
     video_stream: LiveVideoStream,
     last_requested_bucket: Option<i64>,
     frame_extract_in_flight: bool,
     queued_scrub_bucket: Option<(i64, f64)>,
 
-    // Transport & Audio
+    // Transport & In-Process Native Audio (`cpal` + `symphonia` primary, subprocess fallback)
     is_playing: bool,
     playback_rate: f64,
     muted: bool,
     volume: f32,
+    native_audio: NativeAudioEngine,
     audio_player: AudioPreviewPlayer,
     volume_bar_bounds: Rc<Cell<Bounds<Pixels>>>,
     dragging_volume: bool,
@@ -159,6 +163,7 @@ impl SkiveEditor {
             frame_cache: BoundedFrameCache::new(),
             current_frame_image: None,
             live_stream_frame: None,
+            live_render_image: None,
             video_stream: LiveVideoStream::new(),
             last_requested_bucket: None,
             frame_extract_in_flight: false,
@@ -167,6 +172,7 @@ impl SkiveEditor {
             playback_rate: 1.0,
             muted: false,
             volume: 0.85,
+            native_audio: NativeAudioEngine::new(),
             audio_player: AudioPreviewPlayer::new(),
             volume_bar_bounds: Rc::new(Cell::new(Bounds::default())),
             dragging_volume: false,
@@ -282,9 +288,16 @@ impl SkiveEditor {
         .detach();
     }
 
+    fn stop_all_audio(&mut self) {
+        self.native_audio.stop();
+        self.audio_player.stop();
+    }
+
     fn sync_audio_playback(&mut self) {
-        if !self.is_playing || self.muted || self.volume <= 0.01 {
-            self.audio_player.stop();
+        self.native_audio.set_volume(self.volume);
+        self.native_audio.set_muted(self.muted);
+        if !self.is_playing {
+            self.stop_all_audio();
             return;
         }
         if let Some(media) = &self.loaded_media {
@@ -293,8 +306,17 @@ impl SkiveEditor {
                 .timeline_to_source(self.timeline.playhead_secs)
                 .map(|(_, _, t)| t)
                 .unwrap_or(self.timeline.playhead_secs);
-            self.audio_player
-                .start(&media.path, src_t, self.volume, self.muted);
+            self.audio_player.stop();
+            // Primary: 100% pure-Rust in-process hardware audio (`cpal` WASAPI/CoreAudio + `symphonia`)
+            if self
+                .native_audio
+                .start(&media.path, src_t, self.playback_rate)
+                .is_err()
+            {
+                // Fallback for uncommon audio codecs
+                self.audio_player
+                    .start(&media.path, src_t, self.volume, self.muted);
+            }
         }
     }
 
@@ -309,8 +331,13 @@ impl SkiveEditor {
                 .timeline_to_source(self.timeline.playhead_secs)
                 .map(|(_, _, t)| t)
                 .unwrap_or(self.timeline.playhead_secs);
-            self.video_stream
-                .start(&media.path, src_t, self.playback_rate);
+            self.video_stream.start(
+                &media.path,
+                src_t,
+                self.playback_rate,
+                media.width,
+                media.height,
+            );
         }
     }
 
@@ -356,7 +383,10 @@ impl SkiveEditor {
 
     fn toggle_mute(&mut self, cx: &mut Context<Self>) {
         self.muted = !self.muted;
-        self.sync_audio_playback();
+        self.native_audio.set_muted(self.muted);
+        if !self.native_audio.is_active() {
+            self.sync_audio_playback();
+        }
         self.status_text = if self.muted {
             "Audio muted".into()
         } else {
@@ -374,7 +404,10 @@ impl SkiveEditor {
         let ratio = ((f32::from(window_x) - f32::from(bounds.origin.x)) / w).clamp(0.0, 1.0);
         self.volume = ratio;
         self.muted = ratio <= 0.01;
-        if self.is_playing {
+        // Lock-free instant gain adjustment in cpal audio callback (zero restart!)
+        self.native_audio.set_volume(self.volume);
+        self.native_audio.set_muted(self.muted);
+        if self.is_playing && !self.native_audio.is_active() {
             self.sync_audio_playback();
         }
         cx.notify();
@@ -402,10 +435,10 @@ impl SkiveEditor {
 
     fn load_video_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.is_playing = false;
-        self.audio_player.stop();
+        self.stop_all_audio();
         self.video_stream.stop();
         self.is_busy = true;
-        self.status_text = "Importing video…".into();
+        self.status_text = "Importing video & decoding real audio waveform…".into();
         cx.notify();
 
         let bg = cx.background_executor().clone();
@@ -414,10 +447,15 @@ impl SkiveEditor {
                 .spawn(async move {
                     let info = probe_video(&path)?;
                     let first_frame = extract_frame_bytes(&info.path, 0.2).ok();
-                    Ok::<(MediaProbe, Option<(ImageFormat, Vec<u8>)>), anyhow::Error>((
-                        info,
-                        first_frame,
-                    ))
+                    let real_peaks = extract_real_waveform_peaks(&info.path, 220).ok();
+                    Ok::<
+                        (
+                            MediaProbe,
+                            Option<(ImageFormat, Vec<u8>)>,
+                            Option<Arc<[f32]>>,
+                        ),
+                        anyhow::Error,
+                    >((info, first_frame, real_peaks))
                 })
                 .await;
 
@@ -427,15 +465,21 @@ impl SkiveEditor {
                 if let Some(old_live) = editor.live_stream_frame.take() {
                     old_live.remove_asset(cx);
                 }
+                if let Some(old_ri) = editor.live_render_image.take() {
+                    cx.drop_image(old_ri, None);
+                }
                 editor.current_frame_image = None;
                 editor.last_requested_bucket = None;
                 editor.queued_scrub_bucket = None;
 
                 match probe_res {
-                    Ok((info, first_frame)) => {
-                        editor
-                            .timeline
-                            .load_single_source(&info.file_name, info.duration_secs);
+                    Ok((info, first_frame, real_peaks)) => {
+                        let has_real_wave = real_peaks.is_some();
+                        editor.timeline.load_single_source(
+                            &info.file_name,
+                            info.duration_secs,
+                            real_peaks,
+                        );
                         if let Some((fmt, bytes)) = first_frame {
                             let img = editor.frame_cache.insert(0, fmt, bytes, cx);
                             editor.current_frame_image = Some(img);
@@ -443,12 +487,13 @@ impl SkiveEditor {
                         }
                         editor.last_export = None;
                         editor.status_text = format!(
-                            "{} • {}×{} ({}) • {}",
+                            "{} • {}×{} ({}) • {}{}",
                             info.file_name,
                             info.width,
                             info.height,
                             format_clock(info.duration_secs),
-                            format_bytes(info.file_size_bytes)
+                            format_bytes(info.file_size_bytes),
+                            if has_real_wave { " • Real Waveform" } else { "" }
                         )
                         .into();
                         editor.loaded_media = Some(info);
@@ -468,7 +513,8 @@ impl SkiveEditor {
             return;
         }
         self.is_playing = false;
-        self.audio_player.stop();
+        self.stop_all_audio();
+        self.video_stream.stop();
         self.is_busy = true;
         self.status_text = "Creating 36s HD test video + audio track…".into();
         cx.notify();
@@ -570,7 +616,13 @@ impl SkiveEditor {
             return;
         };
 
-        let (start_src, end_src) = self.timeline.active_export_source_range();
+        let segments = self.timeline.export_segments();
+        if segments.is_empty() {
+            self.status_text = "No clips on timeline to export.".into();
+            cx.notify();
+            return;
+        }
+        let seg_count = segments.len();
         let preset = self.export_preset;
         let muted = self.muted;
         let volume = self.volume;
@@ -602,16 +654,22 @@ impl SkiveEditor {
             let _ = this.update(cx, |editor, cx| {
                 editor.is_busy = true;
                 editor.is_playing = false;
-                editor.audio_player.stop();
-                editor.status_text = format!("Exporting {}…", preset.short_label()).into();
+                editor.stop_all_audio();
+                editor.video_stream.stop();
+                editor.status_text = format!(
+                    "Exporting {} clip(s) via {}…",
+                    seg_count,
+                    preset.short_label()
+                )
+                .into();
                 cx.notify();
             });
 
             let src_path = media.path.clone();
             let res = bg
                 .spawn(async move {
-                    export_trim(
-                        &src_path, &out_path, start_src, end_src, preset, muted, volume,
+                    export_timeline_clips(
+                        &src_path, &out_path, &segments, preset, muted, volume,
                     )
                 })
                 .await;
@@ -654,7 +712,7 @@ impl SkiveEditor {
         }
         if self.is_playing {
             self.is_playing = false;
-            self.audio_player.stop();
+            self.stop_all_audio();
             self.video_stream.stop();
         }
         let bounds = self.timeline_bounds.get();
@@ -1270,7 +1328,14 @@ impl SkiveEditor {
     fn render_preview_and_player(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let total = self.timeline.total_duration();
         let playhead = self.timeline.playhead_secs;
-        let active_frame = if self.is_playing {
+        let direct_bgra = if self.is_playing {
+            self.live_render_image.clone()
+        } else {
+            None
+        };
+        let active_frame = if direct_bgra.is_some() {
+            None
+        } else if self.is_playing {
             self.live_stream_frame
                 .clone()
                 .or_else(|| self.current_frame_image.clone())
@@ -1279,6 +1344,7 @@ impl SkiveEditor {
                 .clone()
                 .or_else(|| self.live_stream_frame.clone())
         };
+        let has_any_frame = direct_bgra.is_some() || active_frame.is_some();
 
         let vol_bounds_cell = self.volume_bar_bounds.clone();
         let eff_vol = if self.muted { 0.0 } else { self.volume };
@@ -1319,10 +1385,13 @@ impl SkiveEditor {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when_some(active_frame.clone(), |el, img_arc| {
+                    .when_some(direct_bgra, |el, ri| {
+                        el.child(img(ri).size_full().object_fit(ObjectFit::Contain))
+                    })
+                    .when_some(active_frame, |el, img_arc| {
                         el.child(img(img_arc).size_full().object_fit(ObjectFit::Contain))
                     })
-                    .when(active_frame.is_none() && self.loaded_media.is_none(), |el| {
+                    .when(!has_any_frame && self.loaded_media.is_none(), |el| {
                         el.cursor_pointer()
                             .on_click(cx.listener(|this, _, _, cx| this.prompt_open_video(cx)))
                             .child(
@@ -1347,7 +1416,7 @@ impl SkiveEditor {
                                     ),
                             )
                     })
-                    .when(active_frame.is_none() && self.loaded_media.is_some(), |el| {
+                    .when(!has_any_frame && self.loaded_media.is_some(), |el| {
                         el.child(
                             div()
                                 .flex()
@@ -2325,8 +2394,17 @@ impl Render for SkiveEditor {
             if dt > 0.0005 && dt < 0.25 {
                 let inst_fps = (1.0 / dt).clamp(15.0, 240.0);
                 self.measured_fps = self.measured_fps * 0.88 + inst_fps * 0.12;
-                self.timeline.playhead_secs += dt * self.playback_rate;
                 let total = self.timeline.total_duration();
+                // Lock playhead to hardware cpal audio master clock when active for frame-accurate AV sync
+                if self.timeline.clips.len() == 1 {
+                    if let Some(audio_t) = self.native_audio.clock_secs() {
+                        self.timeline.playhead_secs = audio_t.clamp(0.0, total);
+                    } else {
+                        self.timeline.playhead_secs += dt * self.playback_rate;
+                    }
+                } else {
+                    self.timeline.playhead_secs += dt * self.playback_rate;
+                }
                 if self.timeline.playhead_secs >= total {
                     self.timeline.playhead_secs = 0.0;
                     self.sync_audio_playback();
@@ -2334,13 +2412,26 @@ impl Render for SkiveEditor {
                 }
                 self.timeline.ensure_playhead_visible();
             }
-            // Pull fresh live decoded frame from persistent video streamer & evict previous GPU texture
-            if let Some((fmt, bytes)) = self.video_stream.take_latest_frame() {
-                if let Some(prev) = self.live_stream_frame.replace(Arc::new(Image::from_bytes(fmt, bytes))) {
-                    prev.remove_asset(cx);
+            // Pull fresh live frame (Direct BGRA RenderImage OR Encoded JPEG) & immediately free old GPU texture
+            match self.video_stream.take_latest_frame() {
+                Some(LiveFrame::DirectBgra(ri)) => {
+                    if let Some(prev_ri) = self.live_render_image.replace(ri) {
+                        cx.drop_image(prev_ri, Some(window));
+                    }
                 }
-            } else if self.live_stream_frame.is_none() {
-                self.request_frame_if_needed(cx);
+                Some(LiveFrame::Encoded(fmt, bytes)) => {
+                    if let Some(prev) = self
+                        .live_stream_frame
+                        .replace(Arc::new(Image::from_bytes(fmt, bytes)))
+                    {
+                        prev.remove_asset(cx);
+                    }
+                }
+                None => {
+                    if self.live_render_image.is_none() && self.live_stream_frame.is_none() {
+                        self.request_frame_if_needed(cx);
+                    }
+                }
             }
             window.request_animation_frame();
         }
