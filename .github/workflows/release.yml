@@ -1,0 +1,152 @@
+name: Auto-Tag, Build Releases & Sync Render Website
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump type"
+        required: false
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: write
+
+concurrency:
+  group: skive-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # 1. Auto-increment v0.0.X tag + push updated Cargo.toml & website/version.json (triggers Render auto-deploy!)
+  bump-version:
+    name: Increment Version & Tag
+    runs-on: ubuntu-latest
+    # Ignore bot release commits ([skip actions]) so GitHub Actions doesn't loop, while still letting Render auto-deploy!
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (!contains(github.event.head_commit.message, '[skip actions]') &&
+       github.actor != 'github-actions[bot]')
+    outputs:
+      tag: ${{ steps.bump.outputs.tag }}
+      version: ${{ steps.bump.outputs.version }}
+      commit_sha: ${{ steps.push_tag.outputs.sha }}
+    steps:
+      - name: Checkout repository with full tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Increment version across Cargo.toml & Website
+        id: bump
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          DISPATCH_BUMP: ${{ inputs.bump }}
+        run: |
+          MODE="${DISPATCH_BUMP:-auto}"
+          python3 scripts/bump_version.py \
+            --bump "$MODE" \
+            --repo "${{ github.repository }}" \
+            --commit-msg "$COMMIT_MSG"
+
+      - name: Commit bumped version & push git tag
+        id: push_tag
+        run: |
+          TAG="${{ steps.bump.outputs.tag }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add Cargo.toml website/version.json website/index.html
+          if [ -f Cargo.lock ]; then git add Cargo.lock; fi
+
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): ${TAG} [skip actions]"
+            git push origin HEAD:${{ github.ref_name }}
+          fi
+
+          git tag -fa "${TAG}" -m "SKIVE ${TAG}"
+          git push origin "${TAG}" --force
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  # 2. Build Native Windows (.exe) and macOS (.zip) Release Binaries
+  build-binaries:
+    name: Build (${{ matrix.platform_name }})
+    needs: bump-version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform_name: Windows x64 DirectX
+            asset_type: windows
+          - os: macos-latest
+            platform_name: macOS Metal
+            asset_type: macos
+    steps:
+      - name: Checkout tagged release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bump-version.outputs.commit_sha }}
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Compile SKIVE release binary
+        env:
+          SKIVE_GITHUB_REPO: ${{ github.repository }}
+        run: cargo build --release
+
+      - name: Package Windows .exe
+        if: matrix.asset_type == 'windows'
+        shell: pwsh
+        run: |
+          $tag = "${{ needs.bump-version.outputs.tag }}"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "target/release/skive.exe" "dist/skive-${tag}-windows-x64.exe"
+
+      - name: Package macOS archive
+        if: matrix.asset_type == 'macos'
+        run: |
+          TAG="${{ needs.bump-version.outputs.tag }}"
+          mkdir -p dist
+          cp target/release/skive dist/skive
+          chmod +x dist/skive
+          (cd dist && zip -r "skive-${TAG}-macos.zip" skive && rm skive)
+
+      - name: Upload compiled binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: skive-${{ matrix.asset_type }}
+          path: dist/*
+
+  # 3. Publish GitHub Release with Windows .exe & macOS .zip attached
+  publish-release:
+    name: Publish GitHub Release
+    needs: [bump-version, build-binaries]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Create GitHub Release ${{ needs.bump-version.outputs.tag }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.bump-version.outputs.tag }}
+          name: "SKIVE ${{ needs.bump-version.outputs.tag }}"
+          generate_release_notes: true
+          files: release_assets/*

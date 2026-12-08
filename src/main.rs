@@ -1,0 +1,2149 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+mod media;
+mod timeline;
+mod updater;
+
+use std::borrow::Cow;
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use gpui::{
+    actions, canvas, div, fill, img, point, prelude::*, px, quad, rgb, rgba, size, svg, App,
+    Application, AssetSource, Bounds, Context, ExternalPaths, FocusHandle, Image, KeyBinding,
+    Menu, MenuItem, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
+    PathPromptOptions, Pixels, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions,
+};
+
+use crate::media::{
+    cleanup_cache_dir, export_trim, extract_frame_png_bytes, format_bytes, format_clock,
+    generate_demo_mov, gpu_backend_label, probe_video, AudioPreviewPlayer, BoundedFrameCache,
+    ExportPreset, ExportReceipt, MediaProbe,
+};
+use crate::timeline::TimelineState;
+use crate::updater::{
+    check_for_update, download_and_apply_update, ApplyOutcome, AvailableUpdate, BAKED_GITHUB_REPO,
+};
+
+actions!(
+    skive,
+    [
+        Quit,
+        OpenMedia,
+        GenerateDemoMedia,
+        ExportCut,
+        TogglePlay,
+        SkipBack30,
+        SkipBack10,
+        SkipForward10,
+        SkipForward30,
+        ToggleMute,
+        SkiveSplit,
+        GroupSections,
+        UngroupSections,
+        RippleDelete,
+        UndoEdit,
+        CheckUpdates,
+    ]
+);
+
+/// Single-binary embedded SVG assets: works portably as a standalone `skive.exe` on Windows or `.app` on macOS
+/// with zero filesystem reads and zero heap allocations (`Cow::Borrowed`).
+struct EmbeddedAssets;
+
+impl AssetSource for EmbeddedAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        let bytes: &'static [u8] = match path {
+            "skive-logo.svg" => include_bytes!("../assets/skive-logo.svg"),
+            "icons/play.svg" => include_bytes!("../assets/icons/play.svg"),
+            "icons/pause.svg" => include_bytes!("../assets/icons/pause.svg"),
+            "icons/rewind.svg" => include_bytes!("../assets/icons/rewind.svg"),
+            "icons/forward.svg" => include_bytes!("../assets/icons/forward.svg"),
+            "icons/volume-on.svg" => include_bytes!("../assets/icons/volume-on.svg"),
+            "icons/volume-mute.svg" => include_bytes!("../assets/icons/volume-mute.svg"),
+            "icons/scissors.svg" => include_bytes!("../assets/icons/scissors.svg"),
+            "icons/trash.svg" => include_bytes!("../assets/icons/trash.svg"),
+            "icons/undo.svg" => include_bytes!("../assets/icons/undo.svg"),
+            "icons/group.svg" => include_bytes!("../assets/icons/group.svg"),
+            "icons/ungroup.svg" => include_bytes!("../assets/icons/ungroup.svg"),
+            "icons/folder.svg" => include_bytes!("../assets/icons/folder.svg"),
+            "icons/export.svg" => include_bytes!("../assets/icons/export.svg"),
+            "icons/film.svg" => include_bytes!("../assets/icons/film.svg"),
+            "icons/layers.svg" => include_bytes!("../assets/icons/layers.svg"),
+            "icons/plus.svg" => include_bytes!("../assets/icons/plus.svg"),
+            "icons/sidebar.svg" => include_bytes!("../assets/icons/sidebar.svg"),
+            "icons/update.svg" => include_bytes!("../assets/icons/update.svg"),
+            _ => return Ok(None),
+        };
+        Ok(Some(Cow::Borrowed(bytes)))
+    }
+
+    fn list(&self, _path: &str) -> Result<Vec<SharedString>> {
+        Ok(Vec::new())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DrawerTab {
+    Media,
+    Sections,
+}
+
+struct SkiveEditor {
+    focus_handle: FocusHandle,
+    drawer_open: bool,
+    drawer_tab: DrawerTab,
+
+    timeline: TimelineState,
+    loaded_media: Option<MediaProbe>,
+
+    // Bounded GPU/RAM frame cache + coalesced async extractor (prevents memory leaks & process storms)
+    frame_cache: BoundedFrameCache,
+    current_frame_image: Option<Arc<Image>>,
+    last_requested_bucket: Option<i64>,
+    frame_extract_in_flight: bool,
+    queued_scrub_bucket: Option<(i64, f64)>,
+
+    // Transport & Audio
+    is_playing: bool,
+    playback_rate: f64,
+    muted: bool,
+    volume: f32,
+    audio_player: AudioPreviewPlayer,
+    volume_bar_bounds: Rc<Cell<Bounds<Pixels>>>,
+    dragging_volume: bool,
+
+    // Timeline Canvas Interaction
+    scrubbing_timeline: bool,
+    timeline_bounds: Rc<Cell<Bounds<Pixels>>>,
+
+    export_preset: ExportPreset,
+    is_busy: bool,
+    status_text: SharedString,
+    last_export: Option<ExportReceipt>,
+
+    // Live Auto-Updater State
+    available_update: Option<AvailableUpdate>,
+    is_updating: bool,
+
+    last_tick: Instant,
+    measured_fps: f64,
+}
+
+impl SkiveEditor {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle);
+
+        let editor = Self {
+            focus_handle,
+            drawer_open: true,
+            drawer_tab: DrawerTab::Media,
+            timeline: TimelineState::new_demo(),
+            loaded_media: None,
+            frame_cache: BoundedFrameCache::new(),
+            current_frame_image: None,
+            last_requested_bucket: None,
+            frame_extract_in_flight: false,
+            queued_scrub_bucket: None,
+            is_playing: false,
+            playback_rate: 1.0,
+            muted: false,
+            volume: 0.85,
+            audio_player: AudioPreviewPlayer::new(),
+            volume_bar_bounds: Rc::new(Cell::new(Bounds::default())),
+            dragging_volume: false,
+            scrubbing_timeline: false,
+            timeline_bounds: Rc::new(Cell::new(Bounds::default())),
+            export_preset: ExportPreset::LosslessFast,
+            is_busy: false,
+            status_text: "Ready • Drop a video or click 'Load Test Video'".into(),
+            last_export: None,
+            available_update: None,
+            is_updating: false,
+            last_tick: Instant::now(),
+            measured_fps: 120.0,
+        };
+        Self::spawn_update_watcher(cx);
+        editor
+    }
+
+    /// Background watcher: checks GitHub Releases / Pages (or local `version.json`) on startup and periodically
+    /// without ever touching or blocking the 120Hz UI thread.
+    fn spawn_update_watcher(cx: &mut Context<Self>) {
+        let bg = cx.background_executor().clone();
+        let poll_interval = if BAKED_GITHUB_REPO.is_some() {
+            Duration::from_secs(300) // Every 5 minutes in production
+        } else {
+            Duration::from_secs(10) // Every 10 seconds in dev mode for instant live testing
+        };
+
+        cx.spawn(async move |this, cx| loop {
+            let found = bg.spawn(async move { check_for_update() }).await;
+            let keep_running = this
+                .update(cx, |editor, cx| {
+                    if editor.available_update != found {
+                        if let Some(ref upd) = found {
+                            editor.status_text =
+                                format!("New release {} is available!", upd.tag).into();
+                        }
+                        editor.available_update = found;
+                        cx.notify();
+                    }
+                })
+                .is_ok();
+            if !keep_running {
+                break;
+            }
+            bg.timer(poll_interval).await;
+        })
+        .detach();
+    }
+
+    fn trigger_manual_update_check(&mut self, cx: &mut Context<Self>) {
+        self.status_text = "Checking for updates…".into();
+        cx.notify();
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let found = bg.spawn(async move { check_for_update() }).await;
+            let _ = this.update(cx, |editor, cx| {
+                if let Some(ref upd) = found {
+                    editor.status_text = format!("Update {} ready to install!", upd.tag).into();
+                } else {
+                    editor.status_text =
+                        format!("SKIVE v{} is up to date", env!("CARGO_PKG_VERSION")).into();
+                }
+                editor.available_update = found;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn install_available_update(&mut self, cx: &mut Context<Self>) {
+        if self.is_updating {
+            return;
+        }
+        let Some(upd) = self.available_update.clone() else {
+            return;
+        };
+        self.is_updating = true;
+        self.is_playing = false;
+        self.audio_player.stop();
+        self.status_text = format!("Downloading SKIVE {}…", upd.tag).into();
+        cx.notify();
+
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let tag_copy = upd.tag.clone();
+            let res = bg
+                .spawn(async move { download_and_apply_update(&upd) })
+                .await;
+
+            let _ = this.update(cx, |editor, cx| {
+                editor.is_updating = false;
+                match res {
+                    Ok(ApplyOutcome::Relaunching) => {
+                        cleanup_cache_dir();
+                        cx.quit();
+                    }
+                    Ok(ApplyOutcome::OpenBrowser(url)) => {
+                        editor.status_text =
+                            format!("Opened SKIVE {tag_copy} download in browser").into();
+                        cx.open_url(&url);
+                    }
+                    Err(err) => {
+                        editor.status_text = format!("Update error: {err}").into();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn sync_audio_playback(&mut self) {
+        if !self.is_playing || self.muted || self.volume <= 0.01 {
+            self.audio_player.stop();
+            return;
+        }
+        if let Some(media) = &self.loaded_media {
+            let src_t = self
+                .timeline
+                .timeline_to_source(self.timeline.playhead_secs)
+                .map(|(_, _, t)| t)
+                .unwrap_or(self.timeline.playhead_secs);
+            self.audio_player
+                .start(&media.path, src_t, self.volume, self.muted);
+        }
+    }
+
+    fn toggle_playback(&mut self, cx: &mut Context<Self>) {
+        self.is_playing = !self.is_playing;
+        self.last_tick = Instant::now();
+        if self.is_playing && self.timeline.playhead_secs >= self.timeline.total_duration() - 0.05 {
+            self.timeline.playhead_secs = 0.0;
+        }
+        self.sync_audio_playback();
+        cx.notify();
+    }
+
+    fn skip_seconds(&mut self, delta: f64, cx: &mut Context<Self>) {
+        self.timeline.seek_relative(delta);
+        if self.is_playing {
+            self.sync_audio_playback();
+        }
+        self.request_frame_if_needed(cx);
+        let sign = if delta > 0.0 { "+" } else { "" };
+        self.status_text = format!(
+            "Jumped {sign}{delta:.0}s → {}",
+            format_clock(self.timeline.playhead_secs)
+        )
+        .into();
+        cx.notify();
+    }
+
+    fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        self.muted = !self.muted;
+        self.sync_audio_playback();
+        self.status_text = if self.muted {
+            "Audio muted".into()
+        } else {
+            format!("Audio unmuted ({}%)", (self.volume * 100.0).round() as u32).into()
+        };
+        cx.notify();
+    }
+
+    fn set_volume_from_window_x(&mut self, window_x: Pixels, cx: &mut Context<Self>) {
+        let bounds = self.volume_bar_bounds.get();
+        let w = f32::from(bounds.size.width);
+        if w <= 2.0 {
+            return;
+        }
+        let ratio = ((f32::from(window_x) - f32::from(bounds.origin.x)) / w).clamp(0.0, 1.0);
+        self.volume = ratio;
+        self.muted = ratio <= 0.01;
+        if self.is_playing {
+            self.sync_audio_playback();
+        }
+        cx.notify();
+    }
+
+    fn prompt_open_video(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Open Video".into()),
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await {
+                if let Some(first) = paths.into_iter().next() {
+                    let _ = this.update(cx, |editor, cx| {
+                        editor.load_video_path(first, cx);
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn load_video_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.is_playing = false;
+        self.audio_player.stop();
+        self.is_busy = true;
+        self.status_text = "Loading video…".into();
+        cx.notify();
+
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let probe_res = bg
+                .spawn(async move {
+                    let info = probe_video(&path)?;
+                    let first_png = extract_frame_png_bytes(&info.path, 0.0).ok();
+                    Ok::<(MediaProbe, Option<Vec<u8>>), anyhow::Error>((info, first_png))
+                })
+                .await;
+
+            let _ = this.update(cx, |editor, cx| {
+                editor.is_busy = false;
+                // Deterministically free all previous GPU frame textures before loading new video!
+                editor.frame_cache.clear(cx);
+                editor.current_frame_image = None;
+                editor.last_requested_bucket = None;
+                editor.queued_scrub_bucket = None;
+
+                match probe_res {
+                    Ok((info, first_png)) => {
+                        editor
+                            .timeline
+                            .load_single_source(&info.file_name, info.duration_secs);
+                        if let Some(bytes) = first_png {
+                            let img = editor.frame_cache.insert(0, bytes, cx);
+                            editor.current_frame_image = Some(img);
+                            editor.last_requested_bucket = Some(0);
+                        }
+                        editor.last_export = None;
+                        editor.status_text = format!(
+                            "{} • {}×{} {:.0}fps ({}) • {}",
+                            info.file_name,
+                            info.width,
+                            info.height,
+                            info.fps,
+                            info.codec,
+                            format_bytes(info.file_size_bytes)
+                        )
+                        .into();
+                        editor.loaded_media = Some(info);
+                    }
+                    Err(err) => {
+                        editor.status_text = format!("Could not load video: {err}").into();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn generate_and_load_demo(&mut self, cx: &mut Context<Self>) {
+        if self.is_busy {
+            return;
+        }
+        self.is_playing = false;
+        self.audio_player.stop();
+        self.is_busy = true;
+        self.status_text = "Creating 36s HD test video + audio track…".into();
+        cx.notify();
+
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let gen_res = bg.spawn(async move { generate_demo_mov() }).await;
+            let _ = this.update(cx, |editor, cx| match gen_res {
+                Ok(path) => editor.load_video_path(path, cx),
+                Err(err) => {
+                    editor.is_busy = false;
+                    editor.status_text = format!("Test video error: {err}").into();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Coalesced, strictly-bounded async frame loader: never spawns >1 worker and evicts old GPU textures.
+    fn request_frame_if_needed(&mut self, cx: &mut Context<Self>) {
+        let Some(media) = self.loaded_media.as_ref() else {
+            return;
+        };
+        let source_t = self
+            .timeline
+            .timeline_to_source(self.timeline.playhead_secs)
+            .map(|(_, _, src_t)| src_t)
+            .unwrap_or(self.timeline.playhead_secs);
+
+        let bucket = (source_t * 4.0).round() as i64;
+        if self.last_requested_bucket == Some(bucket) {
+            return;
+        }
+
+        // Fast path: O(1) hit in bounded LRU RAM/GPU cache!
+        if let Some(cached) = self.frame_cache.get(bucket) {
+            self.last_requested_bucket = Some(bucket);
+            self.current_frame_image = Some(cached);
+            return;
+        }
+
+        // If an extraction is already running, coalesce only the newest scrub position!
+        if self.frame_extract_in_flight {
+            self.queued_scrub_bucket = Some((bucket, source_t));
+            return;
+        }
+
+        self.start_frame_extraction(media.path.clone(), bucket, source_t, cx);
+    }
+
+    fn start_frame_extraction(
+        &mut self,
+        path: PathBuf,
+        bucket: i64,
+        source_t: f64,
+        cx: &mut Context<Self>,
+    ) {
+        self.frame_extract_in_flight = true;
+        self.last_requested_bucket = Some(bucket);
+        let bg = cx.background_executor().clone();
+
+        cx.spawn(async move |this, cx| {
+            let res = bg
+                .spawn(async move { extract_frame_png_bytes(&path, source_t) })
+                .await;
+
+            let _ = this.update(cx, |editor, cx| {
+                editor.frame_extract_in_flight = false;
+                if let Ok(png_bytes) = res {
+                    let img = editor.frame_cache.insert(bucket, png_bytes, cx);
+                    editor.current_frame_image = Some(img);
+                }
+                // Drain coalesced latest scrub target if user kept dragging
+                if let Some((next_bucket, next_t)) = editor.queued_scrub_bucket.take() {
+                    if let Some(m) = editor.loaded_media.as_ref() {
+                        let p = m.path.clone();
+                        editor.start_frame_extraction(p, next_bucket, next_t, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn trigger_export(&mut self, cx: &mut Context<Self>) {
+        if self.is_busy {
+            return;
+        }
+        let Some(media) = self.loaded_media.clone() else {
+            self.status_text = "Open a video or click 'Load Test Video' on the left first.".into();
+            cx.notify();
+            return;
+        };
+
+        let (start_src, end_src) = self.timeline.active_export_source_range();
+        let preset = self.export_preset;
+        let muted = self.muted;
+        let volume = self.volume;
+        let src_ext = media
+            .path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("mp4");
+        let ext = preset.default_extension(src_ext);
+        let stem = media
+            .path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("video");
+        let suggested = format!("{}_skive.{}", stem, ext);
+        let parent_dir = media
+            .path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(media::cache_dir);
+
+        let save_rx = cx.prompt_for_new_path(&parent_dir, Some(&suggested));
+        let bg = cx.background_executor().clone();
+
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(out_path))) = save_rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |editor, cx| {
+                editor.is_busy = true;
+                editor.is_playing = false;
+                editor.audio_player.stop();
+                editor.status_text = format!("Exporting {}…", preset.short_label()).into();
+                cx.notify();
+            });
+
+            let src_path = media.path.clone();
+            let res = bg
+                .spawn(async move {
+                    export_trim(
+                        &src_path, &out_path, start_src, end_src, preset, muted, volume,
+                    )
+                })
+                .await;
+
+            let _ = this.update(cx, |editor, cx| {
+                editor.is_busy = false;
+                match res {
+                    Ok(receipt) => {
+                        editor.status_text = format!(
+                            "Done in {} ms ({})",
+                            receipt.elapsed_ms,
+                            format_bytes(receipt.output_bytes)
+                        )
+                        .into();
+                        editor.last_export = Some(receipt);
+                    }
+                    Err(err) => {
+                        editor.status_text = format!("Export error: {err}").into();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn handle_timeline_pointer(
+        &mut self,
+        window_x: Pixels,
+        shift_held: bool,
+        select_clip: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let bounds = self.timeline_bounds.get();
+        let width = f32::from(bounds.size.width);
+        if width <= 1.0 {
+            return;
+        }
+        let rel = ((f32::from(window_x) - f32::from(bounds.origin.x)) / width).clamp(0.0, 1.0);
+        let target_t = (rel as f64) * self.timeline.total_duration();
+        self.timeline.playhead_secs = target_t;
+        if select_clip {
+            if let Some((idx, _, _)) = self.timeline.timeline_to_source(target_t) {
+                self.timeline.select_clip_at_index(idx, shift_held);
+            }
+        }
+        self.request_frame_if_needed(cx);
+        cx.notify();
+    }
+
+    fn do_split(&mut self, cx: &mut Context<Self>) {
+        if self.timeline.split_at_playhead() {
+            self.status_text =
+                format!("Split into {} sections", self.timeline.clips.len()).into();
+        } else {
+            self.status_text = "Move playhead inside a clip to split".into();
+        }
+        cx.notify();
+    }
+
+    fn do_group_or_ungroup(&mut self, force_ungroup: bool, cx: &mut Context<Self>) {
+        if force_ungroup || self.timeline.active_selection_group().is_some() {
+            if self.timeline.ungroup_selection() {
+                self.status_text = "Ungrouped sections".into();
+            }
+        } else if let Some(gid) = self.timeline.group_selection() {
+            self.status_text = format!("Grouped selected sections (Group #{gid})").into();
+        } else {
+            self.status_text = "Split or add a section first to group them".into();
+        }
+        cx.notify();
+    }
+
+    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let fps = self.measured_fps.round() as u32;
+        let cache_kb = self.frame_cache.memory_kb();
+        let left_pad = if cfg!(target_os = "macos") {
+            px(80.)
+        } else {
+            px(14.)
+        };
+
+        let title = self
+            .loaded_media
+            .as_ref()
+            .map(|m| m.file_name.clone())
+            .unwrap_or_else(|| "Untitled Project".to_string());
+
+        div()
+            .h(px(48.))
+            .w_full()
+            .pl(left_pad)
+            .pr_4()
+            .bg(rgb(0x0D0E12))
+            .border_b_1()
+            .border_color(rgb(0x1F222B))
+            .flex()
+            .items_center()
+            .justify_between()
+            // Brand + Toggle Sidebar + Project Title
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2p5()
+                    .child(img("skive-logo.svg").size(px(26.)))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(0xF9FAFB))
+                            .child("SKIVE"),
+                    )
+                    .child(
+                        div()
+                            .px_1p5()
+                            .py(px(1.))
+                            .rounded(px(4.))
+                            .bg(rgba(0xFF5A1F22))
+                            .text_xs()
+                            .text_color(rgb(0xFF8A5B))
+                            .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+                    )
+                    .child(icon_only_btn(
+                        "btn-toggle-drawer",
+                        "icons/sidebar.svg",
+                        self.drawer_open,
+                        cx.listener(|this, _, _, cx| {
+                            this.drawer_open = !this.drawer_open;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(
+                        div()
+                            .px_2p5()
+                            .py(px(3.))
+                            .rounded(px(6.))
+                            .bg(rgb(0x161820))
+                            .text_xs()
+                            .text_color(rgb(0x9CA3AF))
+                            .child(title),
+                    ),
+            )
+            // Right Actions: GPU Status + Conditional Update Pill + Open + Export
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2p5()
+                    .when_some(self.available_update.clone(), |el, upd| {
+                        let label = if self.is_updating {
+                            "Updating…".to_string()
+                        } else {
+                            format!("Update {}", upd.tag)
+                        };
+                        el.child(
+                            div()
+                                .id("btn-in-app-update")
+                                .px_3()
+                                .py_1p5()
+                                .rounded(px(7.))
+                                .bg(rgb(0x10B981))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(0x34D399)))
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.install_available_update(cx);
+                                }))
+                                .child(
+                                    svg()
+                                        .path("icons/update.svg")
+                                        .size(px(14.))
+                                        .text_color(rgb(0x05120D)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(rgb(0x05120D))
+                                        .child(label),
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .px_2p5()
+                            .py(px(4.))
+                            .rounded(px(6.))
+                            .bg(rgb(0x14171F))
+                            .text_xs()
+                            .text_color(rgb(0x10B981))
+                            .child(format!(
+                                "● {} • {} FPS • {} KB RAM",
+                                gpu_backend_label(),
+                                fps,
+                                cache_kb
+                            )),
+                    )
+                    .child(icon_label_btn(
+                        "btn-open",
+                        "icons/folder.svg",
+                        "Open",
+                        false,
+                        cx.listener(|this, _, _, cx| this.prompt_open_video(cx)),
+                    ))
+                    .child(
+                        div()
+                            .id("btn-export")
+                            .px_3p5()
+                            .py_1p5()
+                            .rounded(px(7.))
+                            .bg(rgb(0xFF5A1F))
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(0xFF6F3B)))
+                            .on_click(cx.listener(|this, _, _, cx| this.trigger_export(cx)))
+                            .child(
+                                svg()
+                                    .path("icons/export.svg")
+                                    .size(px(14.))
+                                    .text_color(rgb(0xFFFFFF)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(rgb(0xFFFFFF))
+                                    .child(if self.is_busy { "Working…" } else { "Export" }),
+                            ),
+                    ),
+            )
+    }
+
+    fn render_left_rail_and_drawer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_group = self.timeline.active_selection_group();
+        let has_overlays = !self.timeline.overlays.is_empty();
+
+        div()
+            .h_full()
+            .flex()
+            .flex_row()
+            // Slim Clipchamp-style 50px Icon Rail
+            .child(
+                div()
+                    .w(px(50.))
+                    .h_full()
+                    .bg(rgb(0x0D0E12))
+                    .border_r_1()
+                    .border_color(rgb(0x1D2029))
+                    .py_3()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2p5()
+                    .child(rail_tab_btn(
+                        "rail-media",
+                        "icons/film.svg",
+                        self.drawer_open && self.drawer_tab == DrawerTab::Media,
+                        cx.listener(|this, _, _, cx| {
+                            if this.drawer_open && this.drawer_tab == DrawerTab::Media {
+                                this.drawer_open = false;
+                            } else {
+                                this.drawer_open = true;
+                                this.drawer_tab = DrawerTab::Media;
+                            }
+                            cx.notify();
+                        }),
+                    ))
+                    .child(rail_tab_btn(
+                        "rail-sections",
+                        "icons/layers.svg",
+                        self.drawer_open && self.drawer_tab == DrawerTab::Sections,
+                        cx.listener(|this, _, _, cx| {
+                            if this.drawer_open && this.drawer_tab == DrawerTab::Sections {
+                                this.drawer_open = false;
+                            } else {
+                                this.drawer_open = true;
+                                this.drawer_tab = DrawerTab::Sections;
+                            }
+                            cx.notify();
+                        }),
+                    )),
+            )
+            // Collapsible Clean Drawer (236px)
+            .when(self.drawer_open, |el| {
+                el.child(
+                    div()
+                        .w(px(236.))
+                        .h_full()
+                        .bg(rgb(0x12141B))
+                        .border_r_1()
+                        .border_color(rgb(0x1F232E))
+                        .p_3p5()
+                        .flex()
+                        .flex_col()
+                        .gap_3p5()
+                        .child(match self.drawer_tab {
+                            DrawerTab::Media => div()
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(rgb(0x9CA3AF))
+                                        .child("MEDIA"),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-drop-import")
+                                        .p_3()
+                                        .rounded(px(8.))
+                                        .bg(rgb(0x181B24))
+                                        .border_1()
+                                        .border_color(rgb(0x282D3C))
+                                        .cursor_pointer()
+                                        .hover(|s| s.border_color(rgb(0xFF5A1F)))
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.prompt_open_video(cx)),
+                                        )
+                                        .flex()
+                                        .flex_col()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            svg()
+                                                .path("icons/folder.svg")
+                                                .size(px(20.))
+                                                .text_color(rgb(0xFF5A1F)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0xF3F4F6))
+                                                .child("Import Video"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(0x6B7280))
+                                                .child("MP4, MOV, MKV"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-load-demo")
+                                        .py_1p5()
+                                        .px_3()
+                                        .rounded(px(6.))
+                                        .bg(rgb(0x1D212C))
+                                        .border_1()
+                                        .border_color(rgb(0x2D3344))
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(rgb(0x262C3A)))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.generate_and_load_demo(cx)
+                                        }))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap_1p5()
+                                        .child(
+                                            svg()
+                                                .path("icons/film.svg")
+                                                .size(px(14.))
+                                                .text_color(rgb(0x10B981)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(0xE5E7EB))
+                                                .child("Load 36s Test Video"),
+                                        ),
+                                )
+                                // Clean, spacious Export Quality selector (zero text overlap!)
+                                .child(
+                                    div()
+                                        .pt_2()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::BOLD)
+                                                .text_color(rgb(0x9CA3AF))
+                                                .child("EXPORT FORMAT"),
+                                        )
+                                        .children(
+                                            [
+                                                ExportPreset::LosslessFast,
+                                                ExportPreset::UniversalMp4,
+                                                ExportPreset::StudioHq,
+                                            ]
+                                            .into_iter()
+                                            .enumerate()
+                                            .map(|(ix, preset)| {
+                                                let active = self.export_preset == preset;
+                                                div()
+                                                    .id(("exp-mode", ix))
+                                                    .px_2p5()
+                                                    .py_2()
+                                                    .rounded(px(7.))
+                                                    .border_1()
+                                                    .cursor_pointer()
+                                                    .bg(if active {
+                                                        rgba(0xFF5A1F20)
+                                                    } else {
+                                                        rgb(0x171A22)
+                                                    })
+                                                    .border_color(if active {
+                                                        rgb(0xFF5A1F)
+                                                    } else {
+                                                        rgb(0x252A36)
+                                                    })
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.export_preset = preset;
+                                                        cx.notify();
+                                                    }))
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap_0p5()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(if active {
+                                                                rgb(0xFFFFFF)
+                                                            } else {
+                                                                rgb(0xD1D5DB)
+                                                            })
+                                                            .child(preset.short_label()),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(if active {
+                                                                rgb(0xFFB020)
+                                                            } else {
+                                                                rgb(0x6B7280)
+                                                            })
+                                                            .child(preset.tag()),
+                                                    )
+                                            }),
+                                        ),
+                                )
+                                .when_some(self.last_export.clone(), |el, rec| {
+                                    let out = rec.output_path.clone();
+                                    el.child(
+                                        div()
+                                            .p_2p5()
+                                            .rounded(px(7.))
+                                            .bg(rgba(0x10B98118))
+                                            .border_1()
+                                            .border_color(rgb(0x10B981))
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1p5()
+                                            .text_xs()
+                                            .child(
+                                                div()
+                                                    .font_weight(gpui::FontWeight::BOLD)
+                                                    .text_color(rgb(0x10B981))
+                                                    .child(format!(
+                                                        "{} • {} ms",
+                                                        rec.preset.tag(),
+                                                        rec.elapsed_ms
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_color(rgb(0x9CA3AF))
+                                                    .truncate()
+                                                    .child(rec.engine_used),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("btn-reveal")
+                                                    .py_1()
+                                                    .rounded(px(5.))
+                                                    .bg(rgb(0x10B981))
+                                                    .text_color(rgb(0x06110C))
+                                                    .font_weight(gpui::FontWeight::BOLD)
+                                                    .text_center()
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                                        cx.reveal_path(&out);
+                                                    }))
+                                                    .child("Show File"),
+                                            ),
+                                    )
+                                }),
+                            DrawerTab::Sections => div()
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(rgb(0x9CA3AF))
+                                        .child("SECTIONS & GROUPS"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(0x9CA3AF))
+                                        .child("Keep 1 simple track, or add extra sections and group them together like Clipchamp:"),
+                                )
+                                .child(icon_label_btn(
+                                    "btn-add-overlay-sec",
+                                    "icons/plus.svg",
+                                    "Add Overlay Section",
+                                    false,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.timeline.add_overlay_section();
+                                        this.status_text = "Added overlay section track".into();
+                                        cx.notify();
+                                    }),
+                                ))
+                                .when(has_overlays, |el| {
+                                    el.child(icon_label_btn(
+                                        "btn-single-track",
+                                        "icons/trash.svg",
+                                        "Single-Section Mode",
+                                        false,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.timeline.clear_extra_sections();
+                                            this.status_text = "Switched to clean single track".into();
+                                            cx.notify();
+                                        }),
+                                    ))
+                                })
+                                .child(icon_label_btn(
+                                    "btn-drawer-group",
+                                    if active_group.is_some() {
+                                        "icons/ungroup.svg"
+                                    } else {
+                                        "icons/group.svg"
+                                    },
+                                    if active_group.is_some() {
+                                        "Ungroup Selected"
+                                    } else {
+                                        "Group Sections"
+                                    },
+                                    active_group.is_some(),
+                                    cx.listener(|this, _, _, cx| {
+                                        this.do_group_or_ungroup(false, cx)
+                                    }),
+                                ))
+                                .child(
+                                    div()
+                                        .p_2p5()
+                                        .rounded(px(7.))
+                                        .bg(rgb(0x171A22))
+                                        .text_xs()
+                                        .text_color(rgb(0x9CA3AF))
+                                        .child("Tip: Shift+Click clips on the timeline to pick specific sections, then click Group."),
+                                ),
+                        }),
+                )
+            })
+    }
+
+    /// Clean video monitor + full Player Deck (-30s, -10s, Play/Pause, +10s, +30s, Mute/Unmute, Volume)
+    fn render_preview_and_player(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let total = self.timeline.total_duration();
+        let playhead = self.timeline.playhead_secs;
+        let progress = (playhead / total).clamp(0.0, 1.0) as f32;
+        let frame_img = self.current_frame_image.clone();
+
+        let (_, clip_accent) = self
+            .timeline
+            .timeline_to_source(playhead)
+            .map(|(_, c, _)| (c.id, c.accent_rgb))
+            .unwrap_or((1, 0xFF5A1F));
+
+        let vol_bounds_cell = self.volume_bar_bounds.clone();
+        let eff_vol = if self.muted { 0.0 } else { self.volume };
+
+        div()
+            .flex_1()
+            .h_full()
+            .bg(rgb(0x090A0D))
+            .px_5()
+            .pt_4()
+            .pb_3()
+            .flex()
+            .flex_col()
+            .gap_3()
+            // 1. Video Canvas Screen
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .rounded(px(10.))
+                    .bg(rgb(0x111319))
+                    .border_1()
+                    .border_color(rgb(0x212530))
+                    .overflow_hidden()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when_some(frame_img.clone(), |el, img_arc| {
+                        el.child(img(img_arc).max_w_full().max_h_full())
+                    })
+                    .when(frame_img.is_none(), |el| {
+                        el.child(
+                            canvas(
+                                move |bounds, _, _| bounds,
+                                move |bounds, _, window, _| {
+                                    let ox = bounds.origin.x;
+                                    let oy = bounds.origin.y;
+                                    let w = bounds.size.width;
+                                    let h = bounds.size.height;
+
+                                    let pad_x = w * 0.10;
+                                    let pad_y = h * 0.10;
+                                    let stage = Bounds {
+                                        origin: point(ox + pad_x, oy + pad_y),
+                                        size: size(w - pad_x * 2.0, h - pad_y * 2.0),
+                                    };
+                                    window.paint_quad(quad(
+                                        stage,
+                                        px(8.),
+                                        rgb(0x151821),
+                                        px(1.5),
+                                        rgb(clip_accent),
+                                        Default::default(),
+                                    ));
+
+                                    // Smooth 120Hz laser sweep inside preview screen
+                                    let sx = stage.origin.x + stage.size.width * progress;
+                                    let mut beam = PathBuilder::stroke(px(4.));
+                                    beam.move_to(point(
+                                        sx - px(36.),
+                                        stage.origin.y + stage.size.height - px(14.),
+                                    ));
+                                    beam.line_to(point(sx + px(36.), stage.origin.y + px(14.)));
+                                    if let Ok(path) = beam.build() {
+                                        window.paint_path(path, rgb(clip_accent));
+                                    }
+
+                                    // Minimal bottom progress bar inside stage
+                                    window.paint_quad(fill(
+                                        Bounds {
+                                            origin: point(
+                                                stage.origin.x + px(18.),
+                                                stage.origin.y + stage.size.height - px(10.),
+                                            ),
+                                            size: size(
+                                                (stage.size.width - px(36.)) * progress,
+                                                px(3.5),
+                                            ),
+                                        },
+                                        rgb(clip_accent),
+                                    ));
+                                },
+                            )
+                            .size_full(),
+                        )
+                    })
+                    .when(self.muted, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .top_3()
+                                .right_3()
+                                .px_2p5()
+                                .py_1()
+                                .rounded(px(6.))
+                                .bg(rgba(0x0D0E12D9))
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    svg()
+                                        .path("icons/volume-mute.svg")
+                                        .size(px(14.))
+                                        .text_color(rgb(0xEF4444)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(0xFCA5A5))
+                                        .child("Muted"),
+                                ),
+                        )
+                    }),
+            )
+            // 2. Full Preview Player Control Bar (Audio Mute/Volume | -30s -10s Play/Pause +10s +30s | Time & Speed)
+            .child(
+                div()
+                    .h(px(46.))
+                    .w_full()
+                    .px_4()
+                    .rounded(px(9.))
+                    .bg(rgb(0x13161E))
+                    .border_1()
+                    .border_color(rgb(0x212633))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    // Left: Mute / Unmute Icon + Interactive Volume Slider
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2p5()
+                            .w(px(190.))
+                            .child(icon_only_btn(
+                                "btn-mute",
+                                if self.muted || self.volume <= 0.01 {
+                                    "icons/volume-mute.svg"
+                                } else {
+                                    "icons/volume-on.svg"
+                                },
+                                self.muted,
+                                cx.listener(|this, _, _, cx| this.toggle_mute(cx)),
+                            ))
+                            .child(
+                                div()
+                                    .id("volume-slider")
+                                    .w(px(88.))
+                                    .h(px(18.))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                                            this.dragging_volume = true;
+                                            this.set_volume_from_window_x(ev.position.x, cx);
+                                        }),
+                                    )
+                                    .on_mouse_move(cx.listener(
+                                        |this, ev: &MouseMoveEvent, _, cx| {
+                                            if this.dragging_volume {
+                                                this.set_volume_from_window_x(ev.position.x, cx);
+                                            }
+                                        },
+                                    ))
+                                    .on_mouse_up(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _: &MouseUpEvent, _, _| {
+                                            this.dragging_volume = false;
+                                        }),
+                                    )
+                                    .child(
+                                        canvas(
+                                            move |bounds, _, _| {
+                                                vol_bounds_cell.set(bounds);
+                                            },
+                                            move |bounds, _, window, _| {
+                                                let track_y =
+                                                    bounds.origin.y + bounds.size.height * 0.5 - px(2.5);
+                                                window.paint_quad(quad(
+                                                    Bounds {
+                                                        origin: point(bounds.origin.x, track_y),
+                                                        size: size(bounds.size.width, px(5.)),
+                                                    },
+                                                    px(2.5),
+                                                    rgb(0x272C3A),
+                                                    px(0.),
+                                                    gpui::transparent_black(),
+                                                    Default::default(),
+                                                ));
+                                                let fill_w = bounds.size.width * eff_vol;
+                                                if f32::from(fill_w) > 1.0 {
+                                                    window.paint_quad(quad(
+                                                        Bounds {
+                                                            origin: point(bounds.origin.x, track_y),
+                                                            size: size(fill_w, px(5.)),
+                                                        },
+                                                        px(2.5),
+                                                        rgb(0xFF5A1F),
+                                                        px(0.),
+                                                        gpui::transparent_black(),
+                                                        Default::default(),
+                                                    ));
+                                                }
+                                                let knob_x = (bounds.origin.x + fill_w - px(5.))
+                                                    .max(bounds.origin.x);
+                                                window.paint_quad(quad(
+                                                    Bounds {
+                                                        origin: point(
+                                                            knob_x,
+                                                            bounds.origin.y
+                                                                + bounds.size.height * 0.5
+                                                                - px(5.),
+                                                        ),
+                                                        size: size(px(10.), px(10.)),
+                                                    },
+                                                    px(5.),
+                                                    rgb(0xFFFFFF),
+                                                    px(0.),
+                                                    gpui::transparent_black(),
+                                                    Default::default(),
+                                                ));
+                                            },
+                                        )
+                                        .size_full(),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x9CA3AF))
+                                    .child(format!("{}%", (eff_vol * 100.0).round() as u32)),
+                            ),
+                    )
+                    // Center: -30s | -10s | PLAY/PAUSE | +10s | +30s
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(skip_pill_btn(
+                                "btn-back-30",
+                                "icons/rewind.svg",
+                                "30s",
+                                true,
+                                cx.listener(|this, _, _, cx| this.skip_seconds(-30.0, cx)),
+                            ))
+                            .child(skip_pill_btn(
+                                "btn-back-10",
+                                "icons/rewind.svg",
+                                "10s",
+                                true,
+                                cx.listener(|this, _, _, cx| this.skip_seconds(-10.0, cx)),
+                            ))
+                            .child(
+                                div()
+                                    .id("btn-play-main")
+                                    .w(px(40.))
+                                    .h(px(34.))
+                                    .rounded(px(17.))
+                                    .bg(rgb(0xFF5A1F))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(0xFF713D)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.toggle_playback(cx)),
+                                    )
+                                    .child(
+                                        svg()
+                                            .path(if self.is_playing {
+                                                "icons/pause.svg"
+                                            } else {
+                                                "icons/play.svg"
+                                            })
+                                            .size(px(16.))
+                                            .text_color(rgb(0xFFFFFF)),
+                                    ),
+                            )
+                            .child(skip_pill_btn(
+                                "btn-fwd-10",
+                                "icons/forward.svg",
+                                "10s",
+                                false,
+                                cx.listener(|this, _, _, cx| this.skip_seconds(10.0, cx)),
+                            ))
+                            .child(skip_pill_btn(
+                                "btn-fwd-30",
+                                "icons/forward.svg",
+                                "30s",
+                                false,
+                                cx.listener(|this, _, _, cx| this.skip_seconds(30.0, cx)),
+                            )),
+                    )
+                    // Right: Clean Clock + Speed Toggle
+                    .child(
+                        div()
+                            .w(px(190.))
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap_2p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xF3F4F6))
+                                    .child(format!(
+                                        "{} / {}",
+                                        format_clock(playhead),
+                                        format_clock(total)
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-speed")
+                                    .px_2()
+                                    .py(px(3.))
+                                    .rounded(px(5.))
+                                    .bg(rgb(0x1C202B))
+                                    .text_xs()
+                                    .text_color(rgb(0xFFB020))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.playback_rate = if this.playback_rate < 1.0 {
+                                            1.0
+                                        } else if this.playback_rate < 1.9 {
+                                            2.0
+                                        } else {
+                                            0.5
+                                        };
+                                        cx.notify();
+                                    }))
+                                    .child(format!("{}x", self.playback_rate)),
+                            ),
+                    ),
+            )
+    }
+
+    fn render_timeline_area(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let clips = self.timeline.clips.clone();
+        let overlays = self.timeline.overlays.clone();
+        let selected_ids = self.timeline.selected_ids.clone();
+        let active_group = self.timeline.active_selection_group();
+        let can_undo = self.timeline.can_undo();
+        let total_dur = self.timeline.total_duration();
+        let playhead = self.timeline.playhead_secs;
+        let bounds_cell = self.timeline_bounds.clone();
+
+        div()
+            .h(px(210.))
+            .w_full()
+            .bg(rgb(0x0D0F14))
+            .border_t_1()
+            .border_color(rgb(0x1E222D))
+            .flex()
+            .flex_col()
+            // 1. Minimal Icon Action Strip
+            .child(
+                div()
+                    .h(px(40.))
+                    .w_full()
+                    .px_4()
+                    .border_b_1()
+                    .border_color(rgb(0x1A1E28))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(icon_label_btn(
+                                "tl-split",
+                                "icons/scissors.svg",
+                                "Split",
+                                true,
+                                cx.listener(|this, _, _, cx| this.do_split(cx)),
+                            ))
+                            .child(icon_label_btn(
+                                "tl-group",
+                                if active_group.is_some() {
+                                    "icons/ungroup.svg"
+                                } else {
+                                    "icons/group.svg"
+                                },
+                                if active_group.is_some() {
+                                    "Ungroup"
+                                } else {
+                                    "Group"
+                                },
+                                active_group.is_some(),
+                                cx.listener(|this, _, _, cx| this.do_group_or_ungroup(false, cx)),
+                            ))
+                            .child(icon_label_btn(
+                                "tl-add-section",
+                                "icons/plus.svg",
+                                "Section",
+                                false,
+                                cx.listener(|this, _, _, cx| {
+                                    this.timeline.add_overlay_section();
+                                    this.status_text =
+                                        "Added overlay section (click Group to link sections)".into();
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(icon_label_btn(
+                                "tl-delete",
+                                "icons/trash.svg",
+                                "Delete",
+                                false,
+                                cx.listener(|this, _, _, cx| {
+                                    if this.timeline.ripple_delete_selected() {
+                                        this.request_frame_if_needed(cx);
+                                        this.status_text = "Deleted selected section(s)".into();
+                                        cx.notify();
+                                    }
+                                }),
+                            ))
+                            .when(can_undo, |el| {
+                                el.child(icon_only_btn(
+                                    "tl-undo",
+                                    "icons/undo.svg",
+                                    false,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.timeline.undo();
+                                        this.request_frame_if_needed(cx);
+                                        cx.notify();
+                                    }),
+                                ))
+                            }),
+                    )
+                    // Subtle single-line status readout on right
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0x9CA3AF))
+                            .truncate()
+                            .child(self.status_text.clone()),
+                    ),
+            )
+            // 2. Interactive 120Hz GPU Canvas Timeline (supports 1 track OR multi-section + visual Group brackets!)
+            .child(
+                div()
+                    .id("timeline-canvas-wrap")
+                    .flex_1()
+                    .w_full()
+                    .px_4()
+                    .py_2p5()
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                            this.scrubbing_timeline = true;
+                            if this.is_playing {
+                                this.is_playing = false;
+                                this.audio_player.stop();
+                            }
+                            this.handle_timeline_pointer(
+                                ev.position.x,
+                                ev.modifiers.shift,
+                                true,
+                                cx,
+                            );
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                        if this.scrubbing_timeline {
+                            this.handle_timeline_pointer(ev.position.x, false, false, cx);
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _, _| {
+                            this.scrubbing_timeline = false;
+                        }),
+                    )
+                    .child(
+                        canvas(
+                            move |bounds, _, _| {
+                                bounds_cell.set(bounds);
+                            },
+                            move |bounds, _, window, _| {
+                                let ox = bounds.origin.x;
+                                let oy = bounds.origin.y;
+                                let w = bounds.size.width;
+                                let h = bounds.size.height;
+
+                                window.paint_quad(quad(
+                                    bounds,
+                                    px(8.),
+                                    rgb(0x13161F),
+                                    px(1.),
+                                    rgb(0x212634),
+                                    Default::default(),
+                                ));
+
+                                // Time Ruler (top 20px)
+                                let ruler_h = px(20.);
+                                window.paint_quad(fill(
+                                    Bounds {
+                                        origin: point(ox, oy + ruler_h),
+                                        size: size(w, px(1.)),
+                                    },
+                                    rgb(0x202533),
+                                ));
+                                for i in 0..=36 {
+                                    let frac = (i as f32) / 36.0;
+                                    let tx = ox + w * frac;
+                                    let major = i % 6 == 0;
+                                    let th = if major { px(9.) } else { px(4.) };
+                                    window.paint_quad(fill(
+                                        Bounds {
+                                            origin: point(tx, oy + ruler_h - th),
+                                            size: size(px(1.), th),
+                                        },
+                                        if major { rgb(0x525A6E) } else { rgb(0x2B3040) },
+                                    ));
+                                }
+
+                                let has_ov = !overlays.is_empty();
+                                let main_top = if has_ov { oy + px(60.) } else { oy + px(32.) };
+                                let main_h = if has_ov {
+                                    (h - px(70.)).max(px(46.))
+                                } else {
+                                    (h - px(42.)).max(px(64.))
+                                };
+
+                                // Optional Secondary Section Track (Clipchamp Multi-Section Track!)
+                                if has_ov {
+                                    let ov_top = oy + px(26.);
+                                    let ov_h = px(26.);
+                                    for ov in &overlays {
+                                        let sf = (ov.start_secs / total_dur).clamp(0.0, 1.0) as f32;
+                                        let ef = (ov.end_secs / total_dur).clamp(0.0, 1.0) as f32;
+                                        let bx = ox + w * sf;
+                                        let bw = (w * (ef - sf)).max(px(12.));
+                                        let mut bg_c = rgb(ov.accent_rgb);
+                                        bg_c.a = 0.28;
+                                        window.paint_quad(quad(
+                                            Bounds {
+                                                origin: point(bx, ov_top),
+                                                size: size(bw, ov_h),
+                                            },
+                                            px(5.),
+                                            bg_c,
+                                            px(1.5),
+                                            if ov.group_id.is_some() {
+                                                rgb(0x10B981)
+                                            } else {
+                                                rgb(ov.accent_rgb)
+                                            },
+                                            Default::default(),
+                                        ));
+                                    }
+                                }
+
+                                // Main Video Section Clips + Group Link Brackets
+                                let mut acc_t = 0.0;
+                                let mut group_spans: Vec<(u32, Pixels, Pixels)> = Vec::new();
+
+                                for clip in &clips {
+                                    let dur = clip.duration();
+                                    let sf = (acc_t / total_dur) as f32;
+                                    let wf = (dur / total_dur) as f32;
+                                    acc_t += dur;
+
+                                    let cx_start = ox + w * sf + px(2.);
+                                    let cw = (w * wf - px(4.)).max(px(6.));
+                                    let is_sel = selected_ids.contains(&clip.id);
+
+                                    if let Some(gid) = clip.group_id {
+                                        if let Some(last) =
+                                            group_spans.iter_mut().find(|(g, _, _)| *g == gid)
+                                        {
+                                            last.2 = cx_start + cw;
+                                        } else {
+                                            group_spans.push((gid, cx_start, cx_start + cw));
+                                        }
+                                    }
+
+                                    let mut fill_col = rgb(clip.accent_rgb);
+                                    fill_col.a = if is_sel { 0.25 } else { 0.13 };
+                                    let border_col = if is_sel {
+                                        rgb(clip.accent_rgb)
+                                    } else {
+                                        rgb(0x2D3343)
+                                    };
+
+                                    window.paint_quad(quad(
+                                        Bounds {
+                                            origin: point(cx_start, main_top),
+                                            size: size(cw, main_h),
+                                        },
+                                        px(6.),
+                                        fill_col,
+                                        px(if is_sel { 2.0 } else { 1.0 }),
+                                        border_col,
+                                        Default::default(),
+                                    ));
+
+                                    // Clean centered audio waveform bars
+                                    let n_peaks = clip.peaks.len().max(1);
+                                    let avail_w = f32::from(cw) - 10.0;
+                                    if avail_w > 8.0 {
+                                        let step_px = (avail_w / (n_peaks as f32)).max(3.0);
+                                        let bars = ((avail_w / step_px).floor() as usize)
+                                            .clamp(1, n_peaks);
+                                        let mid_y = main_top + main_h * 0.55;
+                                        let max_amp = main_h * 0.36;
+                                        let mut w_col = rgb(clip.accent_rgb);
+                                        w_col.a = if is_sel { 0.85 } else { 0.45 };
+
+                                        for b in 0..bars {
+                                            let amp = clip.peaks[(b * n_peaks) / bars];
+                                            let bh = (max_amp * amp).max(px(2.));
+                                            let bx = cx_start + px(5.0 + (b as f32) * step_px);
+                                            window.paint_quad(fill(
+                                                Bounds {
+                                                    origin: point(bx, mid_y - bh * 0.5),
+                                                    size: size(px(1.8), bh),
+                                                },
+                                                w_col,
+                                            ));
+                                        }
+                                    }
+                                }
+
+                                // Draw Unified Group Link Bracket Bar across grouped sections!
+                                for (_gid, gx_start, gx_end) in group_spans {
+                                    let gw = (gx_end - gx_start).max(px(8.));
+                                    window.paint_quad(quad(
+                                        Bounds {
+                                            origin: point(gx_start, main_top - px(6.)),
+                                            size: size(gw, px(4.)),
+                                        },
+                                        px(2.),
+                                        rgb(0x10B981),
+                                        px(0.),
+                                        gpui::transparent_black(),
+                                        Default::default(),
+                                    ));
+                                }
+
+                                // Laser-Amber Playhead
+                                let ph_frac = (playhead / total_dur).clamp(0.0, 1.0) as f32;
+                                let ph_x = ox + w * ph_frac;
+                                window.paint_quad(fill(
+                                    Bounds {
+                                        origin: point(ph_x - px(1.), oy),
+                                        size: size(px(2.), h),
+                                    },
+                                    rgb(0xFF5A1F),
+                                ));
+                                window.paint_quad(quad(
+                                    Bounds {
+                                        origin: point(ph_x - px(5.), oy),
+                                        size: size(px(10.), px(10.)),
+                                    },
+                                    px(3.),
+                                    rgb(0xFF5A1F),
+                                    px(0.),
+                                    gpui::transparent_black(),
+                                    Default::default(),
+                                ));
+                            },
+                        )
+                        .size_full(),
+                    ),
+            )
+    }
+}
+
+fn icon_only_btn(
+    id: &'static str,
+    icon_path: &'static str,
+    active: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .w(px(30.))
+        .h(px(30.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .bg(if active {
+            rgba(0xFF5A1F26)
+        } else {
+            rgb(0x181B24)
+        })
+        .border_1()
+        .border_color(if active {
+            rgb(0xFF5A1F)
+        } else {
+            rgb(0x262B38)
+        })
+        .hover(|s| s.bg(rgb(0x232836)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(on_click)
+        .child(svg().path(icon_path).size(px(15.)).text_color(if active {
+            rgb(0xFF7A45)
+        } else {
+            rgb(0xD1D5DB)
+        }))
+}
+
+fn icon_label_btn(
+    id: &'static str,
+    icon_path: &'static str,
+    label: &'static str,
+    accent: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .px_2p5()
+        .py_1p5()
+        .rounded(px(6.))
+        .cursor_pointer()
+        .bg(if accent {
+            rgba(0xFF5A1F24)
+        } else {
+            rgb(0x181B24)
+        })
+        .border_1()
+        .border_color(if accent {
+            rgb(0xFF5A1F)
+        } else {
+            rgb(0x262B38)
+        })
+        .hover(|s| s.bg(rgb(0x232836)))
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .on_click(on_click)
+        .child(svg().path(icon_path).size(px(14.)).text_color(if accent {
+            rgb(0xFF7A45)
+        } else {
+            rgb(0xD1D5DB)
+        }))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(if accent {
+                    rgb(0xFFFFFF)
+                } else {
+                    rgb(0xE5E7EB)
+                })
+                .child(label),
+        )
+}
+
+fn skip_pill_btn(
+    id: &'static str,
+    icon_path: &'static str,
+    label: &'static str,
+    icon_first: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .px_2p5()
+        .h(px(30.))
+        .rounded(px(15.))
+        .bg(rgb(0x1B1F2A))
+        .border_1()
+        .border_color(rgb(0x2A3040))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(0x252B3A)))
+        .flex()
+        .items_center()
+        .gap_1()
+        .on_click(on_click)
+        .when(icon_first, |el| {
+            el.child(
+                svg()
+                    .path(icon_path)
+                    .size(px(13.))
+                    .text_color(rgb(0xD1D5DB)),
+            )
+            .child(div().text_xs().text_color(rgb(0xE5E7EB)).child(label))
+        })
+        .when(!icon_first, |el| {
+            el.child(div().text_xs().text_color(rgb(0xE5E7EB)).child(label))
+                .child(
+                    svg()
+                        .path(icon_path)
+                        .size(px(13.))
+                        .text_color(rgb(0xD1D5DB)),
+                )
+        })
+}
+
+fn rail_tab_btn(
+    id: &'static str,
+    icon_path: &'static str,
+    active: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .w(px(36.))
+        .h(px(36.))
+        .rounded(px(8.))
+        .cursor_pointer()
+        .bg(if active {
+            rgba(0xFF5A1F26)
+        } else {
+            gpui::transparent_black().into()
+        })
+        .hover(|s| s.bg(rgb(0x191D26)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(on_click)
+        .child(svg().path(icon_path).size(px(18.)).text_color(if active {
+            rgb(0xFF5A1F)
+        } else {
+            rgb(0x9CA3AF)
+        }))
+}
+
+impl Render for SkiveEditor {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_tick).as_secs_f64();
+        self.last_tick = now;
+
+        if self.is_playing {
+            if dt > 0.0005 && dt < 0.25 {
+                let inst_fps = (1.0 / dt).clamp(15.0, 240.0);
+                self.measured_fps = self.measured_fps * 0.88 + inst_fps * 0.12;
+                self.timeline.playhead_secs += dt * self.playback_rate;
+                let total = self.timeline.total_duration();
+                if self.timeline.playhead_secs >= total {
+                    self.timeline.playhead_secs = 0.0;
+                    self.sync_audio_playback();
+                }
+            }
+            self.request_frame_if_needed(cx);
+            window.request_animation_frame();
+        }
+
+        div()
+            .id("skive-root")
+            .track_focus(&self.focus_handle)
+            .key_context("SkiveEditor")
+            .on_action(cx.listener(|this, _: &TogglePlay, _, cx| this.toggle_playback(cx)))
+            .on_action(cx.listener(|this, _: &SkipBack30, _, cx| this.skip_seconds(-30.0, cx)))
+            .on_action(cx.listener(|this, _: &SkipBack10, _, cx| this.skip_seconds(-10.0, cx)))
+            .on_action(cx.listener(|this, _: &SkipForward10, _, cx| this.skip_seconds(10.0, cx)))
+            .on_action(cx.listener(|this, _: &SkipForward30, _, cx| this.skip_seconds(30.0, cx)))
+            .on_action(cx.listener(|this, _: &ToggleMute, _, cx| this.toggle_mute(cx)))
+            .on_action(cx.listener(|this, _: &SkiveSplit, _, cx| this.do_split(cx)))
+            .on_action(
+                cx.listener(|this, _: &GroupSections, _, cx| this.do_group_or_ungroup(false, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &UngroupSections, _, cx| this.do_group_or_ungroup(true, cx)),
+            )
+            .on_action(cx.listener(|this, _: &RippleDelete, _, cx| {
+                if this.timeline.ripple_delete_selected() {
+                    this.request_frame_if_needed(cx);
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &UndoEdit, _, cx| {
+                this.timeline.undo();
+                this.request_frame_if_needed(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &OpenMedia, _, cx| this.prompt_open_video(cx)))
+            .on_action(
+                cx.listener(|this, _: &GenerateDemoMedia, _, cx| this.generate_and_load_demo(cx)),
+            )
+            .on_action(cx.listener(|this, _: &ExportCut, _, cx| this.trigger_export(cx)))
+            .on_action(
+                cx.listener(|this, _: &CheckUpdates, _, cx| this.trigger_manual_update_check(cx)),
+            )
+            .on_drop(cx.listener(|this, external: &ExternalPaths, _, cx| {
+                if let Some(first) = external.paths().first() {
+                    this.load_video_path(first.clone(), cx);
+                }
+            }))
+            .size_full()
+            .bg(rgb(0x090A0D))
+            .text_color(rgb(0xE5E7EB))
+            .flex()
+            .flex_col()
+            .child(self.render_header(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .min_h_0()
+                    .flex()
+                    .flex_row()
+                    .child(self.render_left_rail_and_drawer(cx))
+                    .child(self.render_preview_and_player(cx)),
+            )
+            .child(self.render_timeline_area(cx))
+    }
+}
+
+fn main() {
+    Application::new()
+        .with_assets(EmbeddedAssets)
+        .run(|cx: &mut App| {
+            cx.on_action(|_: &Quit, cx| {
+                cleanup_cache_dir();
+                cx.quit();
+            });
+
+            // Bind BOTH Windows (`ctrl-*`) and macOS (`cmd-*`) shortcuts seamlessly!
+            cx.bind_keys([
+                KeyBinding::new("cmd-q", Quit, None),
+                KeyBinding::new("alt-f4", Quit, None),
+                KeyBinding::new("cmd-o", OpenMedia, Some("SkiveEditor")),
+                KeyBinding::new("ctrl-o", OpenMedia, Some("SkiveEditor")),
+                KeyBinding::new("cmd-e", ExportCut, Some("SkiveEditor")),
+                KeyBinding::new("ctrl-e", ExportCut, Some("SkiveEditor")),
+                KeyBinding::new("cmd-z", UndoEdit, Some("SkiveEditor")),
+                KeyBinding::new("ctrl-z", UndoEdit, Some("SkiveEditor")),
+                KeyBinding::new("cmd-g", GroupSections, Some("SkiveEditor")),
+                KeyBinding::new("ctrl-g", GroupSections, Some("SkiveEditor")),
+                KeyBinding::new("cmd-shift-g", UngroupSections, Some("SkiveEditor")),
+                KeyBinding::new("ctrl-shift-g", UngroupSections, Some("SkiveEditor")),
+                KeyBinding::new("space", TogglePlay, Some("SkiveEditor")),
+                KeyBinding::new("m", ToggleMute, Some("SkiveEditor")),
+                KeyBinding::new("s", SkiveSplit, Some("SkiveEditor")),
+                KeyBinding::new("j", SkipBack10, Some("SkiveEditor")),
+                KeyBinding::new("l", SkipForward10, Some("SkiveEditor")),
+                KeyBinding::new("left", SkipBack10, Some("SkiveEditor")),
+                KeyBinding::new("right", SkipForward10, Some("SkiveEditor")),
+                KeyBinding::new("shift-left", SkipBack30, Some("SkiveEditor")),
+                KeyBinding::new("shift-right", SkipForward30, Some("SkiveEditor")),
+                KeyBinding::new("backspace", RippleDelete, Some("SkiveEditor")),
+                KeyBinding::new("delete", RippleDelete, Some("SkiveEditor")),
+            ]);
+
+            cx.set_menus(vec![
+                Menu {
+                    name: "SKIVE".into(),
+                    items: vec![
+                        MenuItem::action("Check for Updates…", CheckUpdates),
+                        MenuItem::action("Quit SKIVE", Quit),
+                    ],
+                },
+                Menu {
+                    name: "File".into(),
+                    items: vec![
+                        MenuItem::action("Open Video…", OpenMedia),
+                        MenuItem::action("Load 36s Test Video", GenerateDemoMedia),
+                        MenuItem::action("Export Video…", ExportCut),
+                    ],
+                },
+                Menu {
+                    name: "Edit".into(),
+                    items: vec![
+                        MenuItem::action("Split at Playhead", SkiveSplit),
+                        MenuItem::action("Group Sections", GroupSections),
+                        MenuItem::action("Ungroup Sections", UngroupSections),
+                        MenuItem::action("Delete Section", RippleDelete),
+                        MenuItem::action("Undo", UndoEdit),
+                    ],
+                },
+            ]);
+
+            let bounds = Bounds::centered(None, size(px(1240.0), px(780.0)), cx);
+            let titlebar = if cfg!(target_os = "macos") {
+                Some(TitlebarOptions {
+                    title: Some("SKIVE".into()),
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(16.0), px(16.0))),
+                })
+            } else {
+                Some(TitlebarOptions {
+                    title: Some("SKIVE — Fast Video Editor".into()),
+                    appears_transparent: false,
+                    traffic_light_position: None,
+                })
+            };
+
+            cx.open_window(
+                WindowOptions {
+                    titlebar,
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    focus: true,
+                    ..Default::default()
+                },
+                |window, cx| cx.new(|cx| SkiveEditor::new(window, cx)),
+            )
+            .expect("Failed to open SKIVE window");
+
+            cx.on_window_closed(|cx| {
+                cleanup_cache_dir();
+                cx.quit();
+            })
+            .detach();
+
+            cx.activate(true);
+        });
+}

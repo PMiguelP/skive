@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: skive-web
+    runtime: static
+    buildCommand: echo "Static site ready in ./website"
+    staticPublishPath: ./website
+    pullRequestPreviewsEnabled: true
+    headers:
+      - path: /version.json
+        name: Cache-Control
+        value: no-cache, no-store, must-revalidate
+      - path: /index.html
+        name: Cache-Control
+        value: public, max-age=60
