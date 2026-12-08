@@ -23,10 +23,10 @@ use gpui::{
 
 use crate::audio::{extract_real_waveform_peaks, NativeAudioEngine};
 use crate::media::{
-    cleanup_cache_dir, decode_bytes_to_render_image, export_timeline_clips, extract_frame_bytes,
-    format_bytes, format_clock, generate_demo_mov, gpu_backend_label, probe_video,
-    AudioPreviewPlayer, BoundedFrameCache, ExportPreset, ExportReceipt, LiveVideoStream,
-    MediaProbe,
+    cleanup_cache_dir, decode_bytes_to_render_image, ensure_ffmpeg_installed,
+    export_timeline_clips, extract_frame_bytes, find_tool, format_bytes, format_clock,
+    generate_demo_mov, gpu_backend_label, probe_video, AudioPreviewPlayer, BoundedFrameCache,
+    ExportPreset, ExportReceipt, LiveVideoStream, MediaProbe,
 };
 use crate::timeline::TimelineState;
 use crate::updater::{
@@ -196,7 +196,40 @@ impl SkiveEditor {
             measured_fps: 120.0,
         };
         Self::spawn_update_watcher(cx);
+        Self::spawn_ffmpeg_bootstrap(cx);
         editor
+    }
+
+    fn spawn_ffmpeg_bootstrap(cx: &mut Context<Self>) {
+        if !cfg!(target_os = "windows") || find_tool("ffmpeg").is_some() {
+            return;
+        }
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |editor, cx| {
+                if editor.loaded_media.is_none() {
+                    editor.status_text =
+                        "Setting up fast video engine (one-time background setup)…".into();
+                    cx.notify();
+                }
+            });
+            let ok = bg
+                .spawn(async move { ensure_ffmpeg_installed().is_ok() })
+                .await;
+            if ok {
+                let _ = this.update(cx, |editor, cx| {
+                    if editor.is_playing {
+                        editor.sync_video_stream();
+                    } else if editor.loaded_media.is_none() {
+                        editor.status_text =
+                            "Video engine ready • Drop a video file anywhere to start editing"
+                                .into();
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Background watcher: checks GitHub Releases / Pages (or local `version.json`) on startup and periodically
@@ -693,12 +726,17 @@ impl SkiveEditor {
                 editor.is_playing = false;
                 editor.stop_all_audio();
                 editor.video_stream.stop();
-                editor.status_text = format!(
-                    "Exporting {} clip(s) via {}…",
-                    seg_count,
-                    preset.short_label()
-                )
-                .into();
+                let needs_engine = cfg!(target_os = "windows") && find_tool("ffmpeg").is_none();
+                editor.status_text = if needs_engine {
+                    "Setting up video engine (one-time) & exporting…".into()
+                } else {
+                    format!(
+                        "Exporting {} clip(s) via {}…",
+                        seg_count,
+                        preset.short_label()
+                    )
+                    .into()
+                };
                 cx.notify();
             });
 

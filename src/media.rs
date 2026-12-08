@@ -184,16 +184,17 @@ impl LiveVideoStream {
                     }
                     let frame_bytes = (out_w as usize) * (out_h as usize) * 4;
                     std::thread::spawn(move || {
-                        let stream_start = Instant::now();
+                        let mut stream_start: Option<Instant> = None;
                         let mut frame_idx: u64 = 0;
                         while !stop.load(Ordering::Relaxed) {
                             let mut bgra = vec![0u8; frame_bytes];
                             if stdout.read_exact(&mut bgra).is_err() {
                                 break;
                             }
+                            let t0 = *stream_start.get_or_insert_with(Instant::now);
                             let target_time =
                                 Duration::from_secs_f64(frame_idx as f64 / 30.0);
-                            let elapsed = stream_start.elapsed();
+                            let elapsed = t0.elapsed();
                             if target_time > elapsed {
                                 std::thread::sleep(target_time - elapsed);
                             }
@@ -353,33 +354,37 @@ while let sample = output.copyNextSampleBuffer() {
             }
         }
 
-        // 3. Zero-Install Native Windows Media Foundation Continuous Streamer (pre-decoded BGRA RenderImage, zero flash!)
+        // 3. Zero-Install Native Windows Media Foundation Continuous Streamer (raw Pbgra32 stdout pipe — zero disk I/O, zero JPEG!)
         #[cfg(target_os = "windows")]
         {
-            let tmp_frame = cache_dir().join(format!("live_win_{}.jpg", std::process::id()));
-            let _ = fs::remove_file(&tmp_frame);
             let ps_stream = r#"
 Add-Type -AssemblyName PresentationCore
 Add-Type -AssemblyName WindowsBase
 $src = $env:SKIVE_MEDIA_PATH
 $start = [double]$env:SKIVE_TIME_SECS
 $speed = [double]$env:SKIVE_SPEED
-$outFile = $env:SKIVE_OUT_PATH
-$tmpFile = "$outFile.tmp"
 $mp = New-Object System.Windows.Media.MediaPlayer
 $mp.Volume = 0
 $mp.ScrubbingEnabled = $true
 $mp.SpeedRatio = $speed
 $mp.Open([Uri]::new($src))
 $deadline = (Get-Date).AddSeconds(6)
-while (($mp.NaturalVideoWidth -eq 0) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 30 }
+while (($mp.NaturalVideoWidth -eq 0) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 20 }
 if ($mp.NaturalVideoWidth -le 0) { $mp.Close(); exit 2 }
 $mp.Position = [TimeSpan]::FromSeconds($start)
 $mp.Play()
-$w = [Math]::Min($mp.NaturalVideoWidth, 960)
-$h = [Math]::Max(2, [int]([Math]::Round($w * ($mp.NaturalVideoHeight / [double]$mp.NaturalVideoWidth))))
+$w = [int]([Math]::Floor([Math]::Min($mp.NaturalVideoWidth, 640) / 2.0) * 2)
+$w = [Math]::Max(2, $w)
+$h = [int]([Math]::Floor(($w * ($mp.NaturalVideoHeight / [double]$mp.NaturalVideoWidth)) / 2.0) * 2)
+$h = [Math]::Max(2, $h)
 $rect = New-Object System.Windows.Rect(0, 0, $w, $h)
 $rtb = New-Object System.Windows.Media.Imaging.RenderTargetBitmap($w, $h, 96, 96, [System.Windows.Media.PixelFormats]::Pbgra32)
+$stride = $w * 4
+$buf = New-Object byte[] ($stride * $h)
+$out = [Console]::OpenStandardOutput()
+$hdr = [BitConverter]::GetBytes([uint32]$w) + [BitConverter]::GetBytes([uint32]$h)
+$out.Write($hdr, 0, 8)
+$out.Flush()
 while ($true) {
     $dv = New-Object System.Windows.Media.DrawingVisual
     $dc = $dv.RenderOpen()
@@ -387,14 +392,10 @@ while ($true) {
     $dc.Close()
     $rtb.Clear()
     $rtb.Render($dv)
-    $enc = New-Object System.Windows.Media.Imaging.JpegBitmapEncoder
-    $enc.QualityLevel = 78
-    $enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($rtb))
-    $fs = [System.IO.File]::Create($tmpFile)
-    $enc.Save($fs)
-    $fs.Close()
-    [System.IO.File]::Copy($tmpFile, $outFile, $true)
-    Start-Sleep -Milliseconds 33
+    $rtb.CopyPixels($buf, $stride, 0)
+    $out.Write($buf, 0, $buf.Length)
+    $out.Flush()
+    Start-Sleep -Milliseconds 28
 }
 "#;
             let mut cmd = Command::new("powershell.exe");
@@ -403,38 +404,43 @@ while ($true) {
                 .env("SKIVE_MEDIA_PATH", &path_owned)
                 .env("SKIVE_TIME_SECS", format!("{:.3}", start_secs.max(0.0)))
                 .env("SKIVE_SPEED", format!("{clamped_speed:.2}"))
-                .env("SKIVE_OUT_PATH", &tmp_frame)
                 .stdin(Stdio::null())
-                .stdout(Stdio::null())
+                .stdout(Stdio::piped())
                 .stderr(Stdio::null());
 
-            if let Ok(spawned) = cmd.spawn() {
-                if let Ok(mut g) = child_arc.lock() {
-                    *g = Some(spawned);
-                }
-                std::thread::spawn(move || {
-                    let mut last_mod = None;
-                    while !stop.load(Ordering::Relaxed) {
-                        if let Ok(meta) = fs::metadata(&tmp_frame) {
-                            let modified = meta.modified().ok();
-                            if modified != last_mod && meta.len() > 128 {
-                                if let Ok(bytes) = fs::read(&tmp_frame) {
-                                    if bytes.starts_with(&[0xFF, 0xD8]) {
-                                        last_mod = modified;
-                                        if let Ok((ri, _)) = decode_bytes_to_render_image(&bytes) {
-                                            if let Ok(mut guard) = slot.lock() {
-                                                *guard = Some(ri);
-                                            }
-                                        }
-                                    }
+            if let Ok(mut spawned) = cmd.spawn() {
+                if let Some(mut stdout) = spawned.stdout.take() {
+                    if let Ok(mut g) = child_arc.lock() {
+                        *g = Some(spawned);
+                    }
+                    std::thread::spawn(move || {
+                        let mut hdr = [0u8; 8];
+                        if stdout.read_exact(&mut hdr).is_err() {
+                            return;
+                        }
+                        let w = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
+                        let h = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
+                        if w == 0 || h == 0 || w > 4096 || h > 4096 {
+                            return;
+                        }
+                        let frame_bytes = (w as usize) * (h as usize) * 4;
+                        while !stop.load(Ordering::Relaxed) {
+                            let mut bgra = vec![0u8; frame_bytes];
+                            if stdout.read_exact(&mut bgra).is_err() {
+                                break;
+                            }
+                            if let Some(img_buf) = image::RgbaImage::from_raw(w, h, bgra) {
+                                let render_img = Arc::new(RenderImage::new(SmallVec::from_elem(
+                                    image::Frame::new(img_buf),
+                                    1,
+                                )));
+                                if let Ok(mut guard) = slot.lock() {
+                                    *guard = Some(render_img);
                                 }
                             }
                         }
-                        std::thread::sleep(Duration::from_millis(16));
-                    }
-                    let _ = fs::remove_file(&tmp_frame);
-                    let _ = fs::remove_file(format!("{}.tmp", tmp_frame.display()));
-                });
+                    });
+                }
             }
         }
     }
@@ -704,19 +710,6 @@ pub fn find_tool(name: &str) -> Option<PathBuf> {
         if c_ffmpeg.is_file() {
             return Some(c_ffmpeg);
         }
-
-        let mut where_cmd = Command::new("where.exe");
-        configure_no_window(&mut where_cmd);
-        if let Ok(out) = where_cmd.arg(&bin_name).output() {
-            if out.status.success() {
-                if let Some(first_line) = String::from_utf8_lossy(&out.stdout).lines().next() {
-                    let p = PathBuf::from(first_line.trim());
-                    if p.is_file() {
-                        return Some(p);
-                    }
-                }
-            }
-        }
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -727,18 +720,100 @@ pub fn find_tool(name: &str) -> Option<PathBuf> {
                 return Some(p);
             }
         }
-        if let Ok(out) = Command::new("which").arg(&bin_name).output() {
-            if out.status.success() {
-                let s = String::from_utf8_lossy(&out.stdout);
-                let p = PathBuf::from(s.trim());
-                if p.is_file() {
-                    return Some(p);
-                }
+    }
+
+    // Pure-Rust PATH lookup (zero subprocess spawns!)
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(&bin_name);
+            if candidate.is_file() {
+                return Some(candidate);
             }
         }
     }
 
     None
+}
+
+/// Ensures portable `ffmpeg.exe` is available in `%LOCALAPPDATA%\Skive\bin\ffmpeg.exe` on Windows.
+/// Downloads once silently in the background (or on-demand during Export) so users never see a missing-FFmpeg error.
+pub fn ensure_ffmpeg_installed() -> Result<PathBuf> {
+    if let Some(existing) = find_tool("ffmpeg") {
+        return Ok(existing);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::sync::OnceLock;
+        static INSTALL_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        let _guard = INSTALL_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+
+        if let Some(existing) = find_tool("ffmpeg") {
+            return Ok(existing);
+        }
+
+        let bin_dir = std::env::var("LOCALAPPDATA")
+            .map(|d| PathBuf::from(d).join("Skive").join("bin"))
+            .unwrap_or_else(|_| cache_dir().join("bin"));
+        fs::create_dir_all(&bin_dir)?;
+        let final_exe = bin_dir.join("ffmpeg.exe");
+        let tmp_exe = bin_dir.join("ffmpeg.exe.tmp");
+        let tmp_zip = bin_dir.join("ffmpeg_dl.zip");
+
+        let ps_install = r#"
+$ErrorActionPreference = 'Stop'
+$url = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip'
+$zip = $env:SKIVE_FFMPEG_ZIP
+$tmp = $env:SKIVE_FFMPEG_TMP
+$dst = $env:SKIVE_FFMPEG_DST
+if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+    & curl.exe -fsSL --retry 2 -o $zip $url
+}
+if (-not (Test-Path $zip) -or ((Get-Item $zip).Length -lt 1000000)) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+}
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+try {
+    $entry = $archive.Entries | Where-Object { $_.FullName -like '*/bin/ffmpeg.exe' } | Select-Object -First 1
+    if (-not $entry) { throw 'ffmpeg.exe not found inside archive' }
+    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp, $true)
+} finally {
+    $archive.Dispose()
+}
+Move-Item -Path $tmp -Destination $dst -Force
+Remove-Item -Path $zip -Force -ErrorAction SilentlyContinue
+"#;
+        let mut cmd = Command::new("powershell.exe");
+        configure_no_window(&mut cmd);
+        let out = cmd
+            .args(["-NoProfile", "-NonInteractive", "-Command", ps_install])
+            .env("SKIVE_FFMPEG_ZIP", &tmp_zip)
+            .env("SKIVE_FFMPEG_TMP", &tmp_exe)
+            .env("SKIVE_FFMPEG_DST", &final_exe)
+            .output()
+            .context("Failed to run Windows FFmpeg auto-installer")?;
+
+        let _ = fs::remove_file(&tmp_zip);
+        let _ = fs::remove_file(&tmp_exe);
+
+        if out.status.success() && final_exe.is_file() {
+            return Ok(final_exe);
+        }
+        bail!(
+            "Could not auto-download FFmpeg (check internet connection): {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        bail!("FFmpeg not found on PATH")
+    }
 }
 
 pub fn gpu_backend_label() -> &'static str {
@@ -1376,8 +1451,18 @@ pub fn export_timeline_clips(
 
     let timer = Instant::now();
 
-    // 1. Cross-platform FFmpeg Multi-Clip Concat (Lossless segment copy + concat demuxer OR filter_complex!)
-    if let Some(ffmpeg) = find_tool("ffmpeg") {
+    // 1. Cross-platform FFmpeg Multi-Clip Concat (on Windows, auto-installs portable ffmpeg.exe once if missing!)
+    let ffmpeg_bin = find_tool("ffmpeg").or_else(|| {
+        #[cfg(target_os = "windows")]
+        {
+            ensure_ffmpeg_installed().ok()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            None
+        }
+    });
+    if let Some(ffmpeg) = ffmpeg_bin {
         let work_dir = cache_dir().join(format!("concat_{}", std::process::id()));
         let _ = fs::remove_dir_all(&work_dir);
         fs::create_dir_all(&work_dir)?;
@@ -1566,7 +1651,17 @@ pub fn export_trim(
     let duration = (end_secs - start).max(0.05);
     let timer = Instant::now();
 
-    if let Some(ffmpeg) = find_tool("ffmpeg") {
+    let ffmpeg_bin = find_tool("ffmpeg").or_else(|| {
+        #[cfg(target_os = "windows")]
+        {
+            ensure_ffmpeg_installed().ok()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            None
+        }
+    });
+    if let Some(ffmpeg) = ffmpeg_bin {
         let mut cmd = Command::new(ffmpeg);
         configure_no_window(&mut cmd);
         cmd.arg("-y")
