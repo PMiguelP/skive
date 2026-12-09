@@ -25,10 +25,10 @@ use gpui::{
 use crate::audio::{extract_real_waveform_peaks, NativeAudioEngine};
 use crate::media::{
     cleanup_cache_dir, decode_bytes_to_render_image, ensure_ffmpeg_installed,
-    export_timeline_clips, extract_filmstrip_thumbs, extract_frame_bytes, find_tool, format_bytes,
-    format_clock, format_timecode, generate_demo_mov, gpu_backend_label, probe_video,
-    AudioPreviewPlayer, BoundedFrameCache, BoundedThumbnailStrip, ExportPreset, ExportReceipt,
-    LiveVideoStream, MediaProbe, MAX_FRAME_CACHE_BYTES, MAX_STRIP_THUMBS,
+    ensure_macos_exporter, export_timeline_clips, extract_filmstrip_thumbs, extract_frame_bytes,
+    find_tool, format_bytes, format_clock, format_timecode, generate_demo_mov, gpu_backend_label,
+    probe_video, AudioPreviewPlayer, BoundedFrameCache, BoundedThumbnailStrip, ExportPreset,
+    ExportReceipt, LiveVideoStream, MediaProbe, MAX_FRAME_CACHE_BYTES, MAX_STRIP_THUMBS,
 };
 use crate::timeline::TimelineState;
 use crate::updater::{
@@ -113,7 +113,6 @@ struct SkiveEditor {
     focus_handle: FocusHandle,
     drawer_open: bool,
     drawer_tab: DrawerTab,
-    pro_controls: bool,
 
     timeline: TimelineState,
     loaded_media: Option<MediaProbe>,
@@ -172,7 +171,6 @@ impl SkiveEditor {
             focus_handle,
             drawer_open: false,
             drawer_tab: DrawerTab::Media,
-            pro_controls: false,
             timeline: TimelineState::new_empty(),
             loaded_media: None,
             frame_cache: BoundedFrameCache::new(),
@@ -212,7 +210,22 @@ impl SkiveEditor {
         };
         Self::spawn_update_watcher(cx);
         Self::spawn_ffmpeg_bootstrap(cx);
+        Self::spawn_macos_exporter_warmup(cx);
         editor
+    }
+
+    fn spawn_macos_exporter_warmup(cx: &mut Context<Self>) {
+        if !cfg!(target_os = "macos") || find_tool("ffmpeg").is_some() {
+            return;
+        }
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |_, _| {
+            bg.spawn(async move {
+                let _ = ensure_macos_exporter();
+            })
+            .await;
+        })
+        .detach();
     }
 
     fn spawn_ffmpeg_bootstrap(cx: &mut Context<Self>) {
@@ -1908,11 +1921,7 @@ impl SkiveEditor {
                                         .text_xs()
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(rgb(0xE5E5DF))
-                                        .child(if self.pro_controls {
-                                            format_timecode(playhead, fps)
-                                        } else {
-                                            format_clock(playhead)
-                                        }),
+                                        .child(format_timecode(playhead, fps)),
                                 )
                                 .child(
                                     div()
@@ -2074,26 +2083,24 @@ impl SkiveEditor {
                                     .child(format!("{}%", (eff_vol * 100.0).round() as u32)),
                             ),
                     )
-                    // Center: Clean Transport Controls
+                    // Center: Full Precision Transport Controls (always visible)
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_1p5()
-                            .when(self.pro_controls, |row| {
-                                row.child(compact_transport_btn(
-                                    "btn-prev-kf",
-                                    "Prev Cut",
-                                    false,
-                                    cx.listener(|this, _, _, cx| this.jump_keyframe(false, cx)),
-                                ))
-                                .child(compact_transport_btn(
-                                    "btn-step-back",
-                                    "-1f",
-                                    false,
-                                    cx.listener(|this, _, _, cx| this.step_frames(-1, cx)),
-                                ))
-                            })
+                            .child(compact_transport_btn(
+                                "btn-prev-kf",
+                                "Prev Cut",
+                                false,
+                                cx.listener(|this, _, _, cx| this.jump_keyframe(false, cx)),
+                            ))
+                            .child(compact_transport_btn(
+                                "btn-step-back",
+                                "-1f",
+                                false,
+                                cx.listener(|this, _, _, cx| this.step_frames(-1, cx)),
+                            ))
                             .child(skip_pill_btn(
                                 "btn-back-10",
                                 "icons/rewind.svg",
@@ -2136,22 +2143,20 @@ impl SkiveEditor {
                                 false,
                                 cx.listener(|this, _, _, cx| this.skip_seconds(10.0, cx)),
                             ))
-                            .when(self.pro_controls, |row| {
-                                row.child(compact_transport_btn(
-                                    "btn-step-fwd",
-                                    "+1f",
-                                    false,
-                                    cx.listener(|this, _, _, cx| this.step_frames(1, cx)),
-                                ))
-                                .child(compact_transport_btn(
-                                    "btn-next-kf",
-                                    "Next Cut",
-                                    false,
-                                    cx.listener(|this, _, _, cx| this.jump_keyframe(true, cx)),
-                                ))
-                            }),
+                            .child(compact_transport_btn(
+                                "btn-step-fwd",
+                                "+1f",
+                                false,
+                                cx.listener(|this, _, _, cx| this.step_frames(1, cx)),
+                            ))
+                            .child(compact_transport_btn(
+                                "btn-next-kf",
+                                "Next Cut",
+                                false,
+                                cx.listener(|this, _, _, cx| this.jump_keyframe(true, cx)),
+                            )),
                     )
-                    // Right: Timecode + Speed + Pro Toggle
+                    // Right: Frame-Accurate Timecode + Speed
                     .child(
                         div()
                             .flex()
@@ -2165,11 +2170,7 @@ impl SkiveEditor {
                                     .text_color(rgb(0xE5E5DF))
                                     .child(format!(
                                         "{} / {}",
-                                        if self.pro_controls {
-                                            format_timecode(playhead, fps)
-                                        } else {
-                                            format_clock(playhead)
-                                        },
+                                        format_timecode(playhead, fps),
                                         format_clock(total)
                                     )),
                             )
@@ -2204,16 +2205,7 @@ impl SkiveEditor {
                                         cx.notify();
                                     }))
                                     .child(format!("{}x", self.playback_rate)),
-                            )
-                            .child(compact_transport_btn(
-                                "btn-pro-toggle",
-                                "Pro",
-                                self.pro_controls,
-                                cx.listener(|this, _, _, cx| {
-                                    this.pro_controls = !this.pro_controls;
-                                    cx.notify();
-                                }),
-                            )),
+                            ),
                     ),
             )
     }
@@ -2320,36 +2312,34 @@ impl SkiveEditor {
                                     }),
                                 ))
                             })
-                            .when(self.pro_controls, |row| {
-                                row.child(icon_label_btn(
-                                    "tl-group",
-                                    if active_group.is_some() {
-                                        "icons/ungroup.svg"
-                                    } else {
-                                        "icons/group.svg"
-                                    },
-                                    if active_group.is_some() {
-                                        "Ungroup"
-                                    } else {
-                                        "Group"
-                                    },
-                                    active_group.is_some(),
-                                    cx.listener(|this, _, _, cx| {
-                                        this.do_group_or_ungroup(false, cx)
-                                    }),
-                                ))
-                                .child(icon_label_btn(
-                                    "tl-add-section",
-                                    "icons/plus.svg",
-                                    "Layer",
-                                    false,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.timeline.add_overlay_section();
-                                        this.status_text = "Added overlay layer".into();
-                                        cx.notify();
-                                    }),
-                                ))
-                            })
+                            .child(icon_label_btn(
+                                "tl-group",
+                                if active_group.is_some() {
+                                    "icons/ungroup.svg"
+                                } else {
+                                    "icons/group.svg"
+                                },
+                                if active_group.is_some() {
+                                    "Ungroup"
+                                } else {
+                                    "Group"
+                                },
+                                active_group.is_some(),
+                                cx.listener(|this, _, _, cx| {
+                                    this.do_group_or_ungroup(false, cx)
+                                }),
+                            ))
+                            .child(icon_label_btn(
+                                "tl-add-section",
+                                "icons/plus.svg",
+                                "Layer",
+                                false,
+                                cx.listener(|this, _, _, cx| {
+                                    this.timeline.add_overlay_section();
+                                    this.status_text = "Added overlay layer".into();
+                                    cx.notify();
+                                }),
+                            ))
                             .child(compact_transport_btn(
                                 "tl-snap-toggle",
                                 if snap_enabled { "Magnet ON" } else { "Magnet OFF" },
