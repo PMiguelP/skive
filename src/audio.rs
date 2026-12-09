@@ -313,15 +313,16 @@ impl NativeAudioEngine {
         let dec_queue = queue.clone();
         let rate_ratio = (src_sr as f64 * clamped_speed) / (out_sr as f64);
 
-        // Background pure-Rust audio decoder + linear resampler thread
+        // Background pure-Rust audio decoder + linear resampler thread (zero per-packet scratch allocations)
         std::thread::spawn(move || {
             let mut sample_buf: Option<SampleBuffer<f32>> = None;
+            let mut resampled: Vec<f32> = Vec::with_capacity(8192);
             let mut frac_pos = 0.0_f64;
 
             while !dec_stop.load(Ordering::Relaxed) {
                 let q_len = dec_queue.lock().map(|q| q.len()).unwrap_or(0);
                 if q_len >= max_queue_samples / 2 {
-                    std::thread::sleep(std::time::Duration::from_millis(12));
+                    std::thread::sleep(std::time::Duration::from_millis(10));
                     continue;
                 }
 
@@ -350,7 +351,13 @@ impl NativeAudioEngine {
                             continue;
                         }
 
-                        let mut resampled = Vec::with_capacity((src_frames as f64 / rate_ratio) as usize * out_ch + 16);
+                        resampled.clear();
+                        let needed = ((src_frames as f64 / rate_ratio) as usize)
+                            .saturating_mul(out_ch)
+                            .saturating_add(16);
+                        if resampled.capacity() < needed {
+                            resampled.reserve(needed - resampled.capacity());
+                        }
                         while (frac_pos as usize) < src_frames {
                             let idx = frac_pos as usize;
                             let next = (idx + 1).min(src_frames - 1);
@@ -366,7 +373,7 @@ impl NativeAudioEngine {
                         frac_pos -= src_frames as f64;
 
                         if let Ok(mut q) = dec_queue.lock() {
-                            q.extend(resampled);
+                            q.extend(resampled.iter().copied());
                         }
                     }
                     Err(SymphoniaError::DecodeError(_)) => continue,

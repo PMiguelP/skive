@@ -1,4 +1,6 @@
 use gpui::SharedString;
+use smallvec::SmallVec;
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 /// Immutable `Arc<[f32]>` waveform + `SharedString` title so 120Hz renders & Undo snapshots do zero heap copies.
@@ -50,9 +52,12 @@ pub struct TimelineState {
     pub out_point: f64,
     pub zoom: f64,
     pub view_start_secs: f64,
+    pub snap_enabled: bool,
+    pub keyframes: Arc<[f64]>,
+    pub source_fps: f64,
     next_id: u64,
     next_group_id: u32,
-    undo_stack: Vec<Snapshot>,
+    undo_stack: VecDeque<Snapshot>,
 }
 
 impl TimelineState {
@@ -66,9 +71,12 @@ impl TimelineState {
             out_point: 0.0,
             zoom: 1.0,
             view_start_secs: 0.0,
+            snap_enabled: true,
+            keyframes: Arc::from([]),
+            source_fps: 30.0,
             next_id: 1,
             next_group_id: 1,
-            undo_stack: Vec::with_capacity(MAX_UNDO_HISTORY),
+            undo_stack: VecDeque::with_capacity(MAX_UNDO_HISTORY),
         }
     }
 
@@ -85,7 +93,7 @@ impl TimelineState {
                 name: "Intro.mp4".into(),
                 source_start: 0.0,
                 source_end: 12.0,
-                accent_rgb: 0xFF5A1F,
+                accent_rgb: 0x5A6037,
                 group_id: Some(1),
                 muted: false,
                 peaks: synth_peaks(11, 72),
@@ -95,7 +103,7 @@ impl TimelineState {
                 name: "Main Cut.mp4".into(),
                 source_start: 12.0,
                 source_end: 31.0,
-                accent_rgb: 0x10B981,
+                accent_rgb: 0x7A824B,
                 group_id: Some(1),
                 muted: false,
                 peaks: synth_peaks(37, 110),
@@ -105,7 +113,7 @@ impl TimelineState {
                 name: "Outro.mp4".into(),
                 source_start: 31.0,
                 source_end: 45.0,
-                accent_rgb: 0xFFB020,
+                accent_rgb: 0x8C7A52,
                 group_id: None,
                 muted: false,
                 peaks: synth_peaks(73, 72),
@@ -120,9 +128,12 @@ impl TimelineState {
             out_point: 45.0,
             zoom: 1.0,
             view_start_secs: 0.0,
+            snap_enabled: true,
+            keyframes: Arc::from([0.0, 4.0, 8.0, 12.0, 16.0, 20.0, 24.0, 28.0, 32.0, 36.0, 40.0]),
+            source_fps: 30.0,
             next_id: 10,
             next_group_id: 2,
-            undo_stack: Vec::with_capacity(MAX_UNDO_HISTORY),
+            undo_stack: VecDeque::with_capacity(MAX_UNDO_HISTORY),
         }
     }
 
@@ -131,6 +142,8 @@ impl TimelineState {
         file_name: &str,
         duration_secs: f64,
         real_peaks: Option<Arc<[f32]>>,
+        keyframes: Arc<[f64]>,
+        fps: f64,
     ) {
         self.undo_stack.clear();
         self.overlays.clear();
@@ -143,7 +156,7 @@ impl TimelineState {
             name: SharedString::from(file_name.to_string()),
             source_start: 0.0,
             source_end: dur,
-            accent_rgb: 0xFF5A1F,
+            accent_rgb: 0x5A6037,
             group_id: None,
             muted: false,
             peaks,
@@ -154,6 +167,24 @@ impl TimelineState {
         self.out_point = dur;
         self.zoom = 1.0;
         self.view_start_secs = 0.0;
+        self.keyframes = keyframes;
+        self.source_fps = fps.clamp(1.0, 240.0);
+    }
+
+    /// Streams real decoded RMS waveform peaks into the active clip(s) once background audio analysis completes.
+    pub fn apply_real_peaks(&mut self, real_peaks: Arc<[f32]>, source_duration: f64) {
+        if self.clips.is_empty() || real_peaks.is_empty() {
+            return;
+        }
+        let src_dur = source_duration.max(0.5);
+        let n = real_peaks.len();
+        for clip in &mut self.clips {
+            let f0 = (clip.source_start / src_dur).clamp(0.0, 1.0);
+            let f1 = (clip.source_end / src_dur).clamp(f0, 1.0);
+            let p0 = ((f0 * n as f64).floor() as usize).min(n.saturating_sub(1));
+            let p1 = ((f1 * n as f64).ceil() as usize).clamp(p0 + 1, n);
+            clip.peaks = Arc::from(&real_peaks[p0..p1]);
+        }
     }
 
     /// Returns the ordered list of `(source_start, source_end)` clip segments for multi-clip concat export!
@@ -239,23 +270,140 @@ impl TimelineState {
     }
 
     /// Generates clean adaptive second / minute labels (`0s`, `15s`, `01:00`, `15:00`) for the timeline ruler.
-    pub fn ruler_time_labels(&self, count: usize) -> Vec<String> {
+    /// Uses stack-allocated `SmallVec` so 120Hz renders avoid extra Vec heap churn.
+    pub fn ruler_time_labels(&self, count: usize) -> SmallVec<[SharedString; 12]> {
         let vis = self.visible_duration();
-        let n = count.max(2);
-        (0..n)
-            .map(|i| {
-                let frac = (i as f64) / ((n - 1) as f64);
-                let t = (self.view_start_secs + frac * vis).max(0.0);
-                format_ruler_time(t, vis)
-            })
-            .collect()
+        let n = count.clamp(2, 12);
+        let mut out = SmallVec::with_capacity(n);
+        for i in 0..n {
+            let frac = (i as f64) / ((n - 1) as f64);
+            let t = (self.view_start_secs + frac * vis).max(0.0);
+            out.push(SharedString::from(format_ruler_time(t, vis)));
+        }
+        out
+    }
+
+    /// Maps source-media keyframes onto active timeline coordinates (Avidemux-style I-frame map).
+    pub fn timeline_keyframes(&self) -> Vec<f64> {
+        if self.keyframes.is_empty() || self.clips.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut cursor = 0.0;
+        for clip in &self.clips {
+            let start_idx = self
+                .keyframes
+                .partition_point(|&kf| kf < clip.source_start - 1e-4);
+            for &kf in &self.keyframes[start_idx..] {
+                if kf > clip.source_end + 1e-4 {
+                    break;
+                }
+                let tl_t = cursor + (kf - clip.source_start).max(0.0);
+                if out.last().map(|&prev: &f64| (tl_t - prev).abs() > 0.02).unwrap_or(true) {
+                    out.push(tl_t);
+                }
+            }
+            cursor += clip.duration();
+        }
+        out
+    }
+
+    /// Returns `true` when the current source timestamp lands on (or within half a frame of) an I-frame.
+    pub fn is_playhead_on_keyframe(&self) -> bool {
+        if self.keyframes.is_empty() {
+            return false;
+        }
+        let Some((_, _, src_t)) = self.timeline_to_source(self.playhead_secs) else {
+            return false;
+        };
+        let tol = (0.75 / self.source_fps.max(1.0)).max(0.03);
+        let idx = self.keyframes.partition_point(|&kf| kf < src_t);
+        if idx < self.keyframes.len() && (self.keyframes[idx] - src_t).abs() <= tol {
+            return true;
+        }
+        if idx > 0 && (src_t - self.keyframes[idx - 1]).abs() <= tol {
+            return true;
+        }
+        false
+    }
+
+    /// Avidemux-style jump to previous or next keyframe (I-frame) on the timeline.
+    pub fn jump_keyframe(&mut self, forward: bool) -> Option<f64> {
+        let kfs = self.timeline_keyframes();
+        if kfs.is_empty() {
+            return None;
+        }
+        let cur = self.playhead_secs;
+        let target = if forward {
+            kfs.iter().copied().find(|&t| t > cur + 0.04)
+        } else {
+            kfs.iter().rev().copied().find(|&t| t < cur - 0.04)
+        }?;
+        self.playhead_secs = target.clamp(0.0, self.total_duration());
+        self.ensure_playhead_visible();
+        Some(self.playhead_secs)
+    }
+
+    /// Avidemux-style exact single-frame step (`-1` or `+1` frame based on source FPS).
+    pub fn step_frames(&mut self, delta_frames: i32) {
+        let step = (delta_frames as f64) / self.source_fps.clamp(1.0, 240.0);
+        self.seek_relative(step);
+        self.ensure_playhead_visible();
+    }
+
+    /// Clipchamp + Avidemux magnetic snapping to clip boundaries and I-frames.
+    /// Returns `(final_time, Some(snapped_time))` when snapped, or `(raw_time, None)` otherwise.
+    pub fn snap_time(&self, raw_t: f64) -> (f64, Option<f64>) {
+        if !self.snap_enabled || self.clips.is_empty() {
+            return (raw_t, None);
+        }
+        let threshold = (self.visible_duration() * 0.014).clamp(0.04, 0.45);
+        let mut best_t = raw_t;
+        let mut best_dist = threshold;
+        let mut snapped = false;
+
+        // 1. Snap to clip cut boundaries
+        let mut cursor = 0.0;
+        for clip in &self.clips {
+            for edge in [cursor, cursor + clip.duration()] {
+                let d = (raw_t - edge).abs();
+                if d < best_dist {
+                    best_dist = d;
+                    best_t = edge;
+                    snapped = true;
+                }
+            }
+            cursor += clip.duration();
+        }
+
+        // 2. Snap to keyframes (ideal for zero-copy lossless cuts!)
+        if !self.keyframes.is_empty() {
+            let kfs = self.timeline_keyframes();
+            let idx = kfs.partition_point(|&kf| kf < raw_t);
+            for &cand_idx in &[idx.saturating_sub(1), idx] {
+                if let Some(&kf) = kfs.get(cand_idx) {
+                    let d = (raw_t - kf).abs();
+                    if d < best_dist {
+                        best_dist = d;
+                        best_t = kf;
+                        snapped = true;
+                    }
+                }
+            }
+        }
+
+        if snapped {
+            (best_t.clamp(0.0, self.total_duration()), Some(best_t))
+        } else {
+            (raw_t, None)
+        }
     }
 
     fn push_undo(&mut self) {
         if self.undo_stack.len() >= MAX_UNDO_HISTORY {
-            self.undo_stack.remove(0);
+            self.undo_stack.pop_front();
         }
-        self.undo_stack.push(Snapshot {
+        self.undo_stack.push_back(Snapshot {
             clips: self.clips.clone(),
             overlays: self.overlays.clone(),
             selected_ids: self.selected_ids.clone(),
@@ -269,7 +417,7 @@ impl TimelineState {
     }
 
     pub fn undo(&mut self) -> bool {
-        if let Some(snap) = self.undo_stack.pop() {
+        if let Some(snap) = self.undo_stack.pop_back() {
             self.clips = snap.clips;
             self.overlays = snap.overlays;
             self.selected_ids = snap.selected_ids;
@@ -399,7 +547,7 @@ impl TimelineState {
             start_secs: start,
             end_secs: end,
             group_id,
-            accent_rgb: 0x38BDF8,
+            accent_rgb: 0x8E9660,
         });
     }
 
@@ -504,6 +652,68 @@ impl TimelineState {
         self.in_point = self.in_point.min((total - 0.1).max(0.0));
         true
     }
+
+    /// Avidemux-style 1-click A–B trim: keeps only the timeline range `[in_point, out_point]`.
+    /// Beginner-friendly: Mark Start, Mark End, Keep Selection -> instant lossless trim with Undo!
+    pub fn trim_to_in_out(&mut self) -> bool {
+        if self.clips.is_empty() {
+            return false;
+        }
+        let total = self.total_duration();
+        let a = self.in_point.clamp(0.0, total);
+        let b = self.out_point.clamp(0.0, total);
+        if b - a < 0.25 || (a <= 0.05 && b >= total - 0.05) {
+            return false;
+        }
+
+        self.push_undo();
+        let mut new_clips = Vec::new();
+        let mut cursor = 0.0;
+        for clip in &self.clips {
+            let dur = clip.duration();
+            let c0 = cursor;
+            let c1 = cursor + dur;
+            cursor = c1;
+
+            let keep0 = c0.max(a);
+            let keep1 = c1.min(b);
+            if keep1 - keep0 <= 0.12 {
+                continue;
+            }
+            let f0 = ((keep0 - c0) / dur).clamp(0.0, 1.0);
+            let f1 = ((keep1 - c0) / dur).clamp(f0, 1.0);
+            let n_peaks = clip.peaks.len().max(1);
+            let p0 = ((f0 * n_peaks as f64).floor() as usize).min(n_peaks.saturating_sub(1));
+            let p1 = ((f1 * n_peaks as f64).ceil() as usize).clamp(p0 + 1, n_peaks);
+
+            new_clips.push(ClipSegment {
+                id: clip.id,
+                name: clip.name.clone(),
+                source_start: clip.source_start + (keep0 - c0),
+                source_end: clip.source_start + (keep1 - c0),
+                accent_rgb: clip.accent_rgb,
+                group_id: clip.group_id,
+                muted: clip.muted,
+                peaks: Arc::from(&clip.peaks[p0..p1]),
+            });
+        }
+
+        if new_clips.is_empty() {
+            self.undo_stack.pop_back();
+            return false;
+        }
+
+        self.clips = new_clips;
+        if let Some(first) = self.clips.first() {
+            self.selected_ids = vec![first.id];
+        }
+        let new_total = self.total_duration();
+        self.in_point = 0.0;
+        self.out_point = new_total;
+        self.playhead_secs = self.playhead_secs.clamp(0.0, new_total);
+        self.clamp_viewport();
+        true
+    }
 }
 
 fn format_ruler_time(secs: f64, visible_span: f64) -> String {
@@ -526,10 +736,10 @@ fn format_ruler_time(secs: f64, visible_span: f64) -> String {
 
 fn next_accent(prev: u32) -> u32 {
     match prev {
-        0xFF5A1F => 0x10B981,
-        0x10B981 => 0xFFB020,
-        0xFFB020 => 0x38BDF8,
-        _ => 0xFF5A1F,
+        0x5A6037 => 0x78804A,
+        0x78804A => 0x8F7E56,
+        0x8F7E56 => 0x5B6E5C,
+        _ => 0x5A6037,
     }
 }
 
@@ -596,5 +806,26 @@ mod tests {
         assert_eq!(tl.clips[2].id, first_id);
         assert!(tl.undo());
         assert_eq!(tl.clips[0].id, first_id);
+
+        // Avidemux keyframe jump, frame step, and magnetic snap
+        tl.playhead_secs = 1.0;
+        assert_eq!(tl.jump_keyframe(true), Some(4.0));
+        assert!(tl.is_playhead_on_keyframe());
+        assert_eq!(tl.jump_keyframe(false), Some(0.0));
+
+        tl.step_frames(1);
+        assert!((tl.playhead_secs - (1.0 / 30.0)).abs() < 1e-6);
+
+        let (snapped_t, snap_guide) = tl.snap_time(12.15);
+        assert!((snapped_t - 12.0).abs() < 1e-6);
+        assert!(snap_guide.is_some());
+
+        // Avidemux-style A-B trim & undo
+        tl.in_point = 5.0;
+        tl.out_point = 20.0;
+        assert!(tl.trim_to_in_out());
+        assert!((tl.total_duration() - 15.0).abs() < 0.05);
+        assert!(tl.undo());
+        assert!((tl.total_duration() - 45.0).abs() < 0.05);
     }
 }

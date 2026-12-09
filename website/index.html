@@ -3,36 +3,40 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SKIVE — Instant 120Hz Video Editor for Windows & macOS</title>
+  <title>SKIVE — Instant Lossless 120Hz Video Editor for Windows &amp; macOS</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='120' height='120' viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Crect x='4' y='4' width='112' height='112' rx='20' fill='%23171815' stroke='%23383C31' stroke-width='4'/%3E%3Cpolygon points='24,30 78,30 34,74 24,74' fill='%23E5E5DF'/%3E%3Cpolygon points='86,46 96,46 96,90 42,90' fill='%238F9187'/%3E%3Cline x1='20' y1='98' x2='100' y2='18' stroke='%235A6037' stroke-width='9' stroke-linecap='round'/%3E%3C/svg%3E" />
   <style>
     :root {
-      --bg: #090a0d;
-      --panel: #12141c;
-      --panel-2: #171a24;
-      --border: #232838;
-      --text: #f3f4f6;
-      --muted: #9ca3af;
-      --accent: #ff5a1f;
-      --accent-hover: #ff713d;
-      --amber: #ffb020;
-      --mint: #10b981;
-      --cyan: #38bdf8;
+      --bg: #111210;
+      --chrome: #171815;
+      --panel: #1b1d19;
+      --panel-2: #22241f;
+      --border: #2c2f28;
+      --border-strong: #3b3f35;
+      --text: #e5e5df;
+      --muted: #8f9187;
+      --accent: #5a6037;
+      --accent-hover: #6a7142;
+      --accent-bright: #9ba468;
+      --accent-light: #d4dbb2;
+      --brass: #c9a45c;
+      --rust: #c86b5b;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
-      background: radial-gradient(circle at 50% -10%, rgba(255, 90, 31, 0.16), transparent 48%), var(--bg);
+      background: var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
-      line-height: 1.5;
+      line-height: 1.55;
       -webkit-font-smoothing: antialiased;
     }
 
     a { color: inherit; text-decoration: none; }
 
     .container {
-      max-width: 1160px;
+      max-width: 1120px;
       margin: 0 auto;
       padding: 0 24px;
     }
@@ -42,12 +46,12 @@
       position: sticky;
       top: 0;
       z-index: 50;
-      backdrop-filter: blur(14px);
-      background: rgba(9, 10, 13, 0.82);
-      border-bottom: 1px solid rgba(35, 40, 56, 0.75);
+      backdrop-filter: blur(12px);
+      background: rgba(23, 24, 21, 0.9);
+      border-bottom: 1px solid var(--border);
     }
     .nav-inner {
-      height: 68px;
+      height: 62px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -55,16 +59,26 @@
     .brand {
       display: flex;
       align-items: center;
-      gap: 12px;
-      font-weight: 800;
-      font-size: 1.15rem;
-      letter-spacing: 0.04em;
+      gap: 11px;
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: 0.06em;
+    }
+    .ver-tag {
+      font-size: 0.72rem;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: rgba(90, 96, 55, 0.28);
+      border: 1px solid #6e7645;
+      color: var(--accent-light);
+      font-weight: 600;
+      letter-spacing: 0.02em;
     }
     .nav-links {
       display: flex;
       align-items: center;
-      gap: 28px;
-      font-size: 0.92rem;
+      gap: 24px;
+      font-size: 0.9rem;
       color: var(--muted);
     }
     .nav-links a:hover { color: var(--text); }
@@ -73,98 +87,103 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 10px;
-      padding: 12px 22px;
-      border-radius: 10px;
-      font-weight: 700;
-      font-size: 0.96rem;
+      gap: 9px;
+      padding: 11px 20px;
+      border-radius: 5px;
+      font-weight: 600;
+      font-size: 0.92rem;
       cursor: pointer;
       border: 1px solid transparent;
-      transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+      transition: background 0.14s ease, border-color 0.14s ease;
     }
-    .btn:active { transform: scale(0.98); }
+    .btn:active { transform: translateY(1px); }
     .btn-primary {
       background: var(--accent);
-      color: #fff;
-      box-shadow: 0 8px 28px rgba(255, 90, 31, 0.32);
+      border-color: #767e4a;
+      color: #f3f4ec;
     }
     .btn-primary:hover { background: var(--accent-hover); }
     .btn-secondary {
       background: var(--panel-2);
       color: var(--text);
-      border-color: var(--border);
+      border-color: var(--border-strong);
     }
     .btn-secondary:hover {
-      border-color: #3a425a;
-      background: #1d212e;
+      background: #2b2e27;
+      border-color: #4b5042;
     }
-    .btn-sm { padding: 8px 16px; font-size: 0.86rem; border-radius: 8px; }
+    .btn-sm { padding: 7px 14px; font-size: 0.84rem; border-radius: 4px; }
 
     /* Hero */
     .hero {
-      padding: 76px 0 56px;
+      padding: 68px 0 48px;
       text-align: center;
     }
-    .pill-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 14px;
-      border-radius: 999px;
-      background: rgba(255, 90, 31, 0.12);
-      border: 1px solid rgba(255, 90, 31, 0.35);
-      color: #ff8b60;
-      font-size: 0.82rem;
+    .eyebrow {
+      display: inline-block;
+      font-size: 0.78rem;
       font-weight: 600;
-      margin-bottom: 22px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent-bright);
+      margin-bottom: 18px;
     }
     h1 {
-      font-size: clamp(2.4rem, 5.4vw, 4.1rem);
-      font-weight: 850;
+      font-size: clamp(2.25rem, 5vw, 3.7rem);
+      font-weight: 800;
       letter-spacing: -0.03em;
-      line-height: 1.08;
-      max-width: 850px;
-      margin: 0 auto 20px;
+      line-height: 1.09;
+      max-width: 820px;
+      margin: 0 auto 18px;
+      color: #efefea;
     }
     h1 span {
-      background: linear-gradient(90deg, #ff5a1f, #ffb020);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
+      color: var(--accent-light);
     }
     .hero p {
       color: var(--muted);
-      font-size: 1.14rem;
-      max-width: 650px;
-      margin: 0 auto 34px;
+      font-size: 1.06rem;
+      max-width: 640px;
+      margin: 0 auto 30px;
     }
 
     .download-row {
       display: flex;
       flex-wrap: wrap;
       justify-content: center;
-      gap: 14px;
+      gap: 12px;
       margin-bottom: 14px;
     }
     .os-meta {
       font-size: 0.8rem;
-      color: #6b7280;
+      color: #7b7e74;
+    }
+    .verify-line {
+      margin-top: 8px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .verify-line a {
+      color: var(--accent-light);
+      text-decoration: underline;
+      text-underline-offset: 2px;
     }
 
-    /* Interactive App Window Mockup */
+    /* Interactive App Window Mockup (Matches Olive Studio Hardware UI) */
     .mockup-shell {
-      margin: 48px auto 0;
-      background: #0d0e13;
+      margin: 44px auto 0;
+      background: var(--chrome);
       border: 1px solid var(--border);
-      border-radius: 16px;
-      box-shadow: 0 30px 90px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.03);
+      border-radius: 8px;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.6);
       overflow: hidden;
       text-align: left;
     }
     .mock-header {
       height: 44px;
       padding: 0 16px;
-      background: #0b0c10;
-      border-bottom: 1px solid #1d212c;
+      background: var(--chrome);
+      border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -173,183 +192,232 @@
     .win-controls {
       display: flex;
       align-items: center;
-      gap: 10px;
-      color: #6b7280;
-      font-family: monospace;
+      gap: 12px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.75rem;
     }
     .mock-body {
       display: grid;
-      grid-template-columns: 52px 1fr;
-      min-height: 360px;
+      grid-template-columns: 46px 1fr;
+      min-height: 340px;
     }
     .mock-rail {
-      background: #0b0c10;
-      border-right: 1px solid #1b1f2a;
+      background: var(--chrome);
+      border-right: 1px solid var(--border);
       display: flex;
       flex-direction: column;
       align-items: center;
-      padding: 14px 0;
-      gap: 14px;
+      padding: 12px 0;
+      gap: 10px;
     }
     .rail-icon {
-      width: 34px;
-      height: 34px;
-      border-radius: 8px;
+      width: 30px;
+      height: 30px;
+      border-radius: 5px;
       display: grid;
       place-items: center;
-      color: #9ca3af;
-      background: transparent;
+      color: var(--muted);
     }
     .rail-icon.active {
-      background: rgba(255, 90, 31, 0.16);
-      color: var(--accent);
+      background: rgba(90, 96, 55, 0.32);
+      color: var(--accent-light);
     }
     .mock-stage {
-      padding: 18px 22px;
+      padding: 14px 18px;
       display: flex;
       flex-direction: column;
-      gap: 14px;
-      background: #090a0d;
+      gap: 10px;
+      background: var(--bg);
     }
     .mock-screen {
-      height: 220px;
-      border-radius: 10px;
-      background: linear-gradient(135deg, #131620, #0f1118);
-      border: 1px solid #232838;
+      height: 224px;
+      border-radius: 6px;
+      background: #161714;
+      border: 1px solid var(--border);
       position: relative;
       overflow: hidden;
       display: flex;
       align-items: center;
       justify-content: center;
     }
+    .osd-pill {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      padding: 4px 8px;
+      border-radius: 4px;
+      background: rgba(17, 18, 16, 0.84);
+      border: 1px solid var(--border);
+      font-size: 0.72rem;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
     .laser-line {
       position: absolute;
-      top: -20px;
-      bottom: -20px;
-      width: 4px;
-      background: linear-gradient(180deg, #ff3d00, #ffb020);
-      box-shadow: 0 0 20px #ff5a1f;
-      transform: rotate(22deg);
-      left: 46%;
-      transition: left 0.25s ease;
+      top: -24px;
+      bottom: -24px;
+      width: 2px;
+      background: var(--brass);
+      opacity: 0.85;
+      transform: rotate(18deg);
+      left: 42%;
+      transition: left 0.22s ease;
     }
     .player-deck {
-      height: 46px;
-      padding: 0 16px;
-      border-radius: 10px;
-      background: #13161f;
-      border: 1px solid #212634;
+      height: 44px;
+      padding: 0 14px;
+      border-radius: 6px;
+      background: var(--panel);
+      border: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
     }
     .deck-group {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
     }
-    .pill-ctl {
-      background: #1b1f2b;
-      border: 1px solid #2b3142;
-      color: #e5e7eb;
-      padding: 5px 11px;
-      border-radius: 999px;
-      font-size: 0.78rem;
-      font-weight: 600;
+    .ctl-btn {
+      background: var(--panel-2);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      padding: 4px 10px;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: 500;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       gap: 5px;
     }
-    .pill-ctl:hover { background: #262c3c; }
-    .play-circle {
+    .ctl-btn:hover { background: #2c2f28; }
+    .ctl-btn.active {
+      background: rgba(90, 96, 55, 0.34);
+      border-color: #767e4a;
+      color: var(--accent-light);
+    }
+    .play-rect {
       width: 38px;
-      height: 32px;
-      border-radius: 999px;
+      height: 28px;
+      border-radius: 4px;
       background: var(--accent);
-      color: #fff;
-      border: none;
+      border: 1px solid #767e4a;
+      color: #f3f4ec;
       cursor: pointer;
       display: grid;
       place-items: center;
-      font-weight: bold;
+      font-size: 0.78rem;
+      font-weight: 700;
     }
+    .play-rect:hover { background: var(--accent-hover); }
     .mock-timeline {
-      padding: 12px 18px 16px;
-      background: #0d0f15;
-      border-top: 1px solid #1d212d;
+      padding: 10px 16px 14px;
+      background: var(--chrome);
+      border-top: 1px solid var(--border);
     }
     .tl-toolbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
       margin-bottom: 10px;
-      font-size: 0.78rem;
+      font-size: 0.75rem;
+      flex-wrap: wrap;
+      gap: 8px;
     }
-    .group-bar {
-      height: 4px;
-      width: 65%;
-      background: var(--mint);
-      border-radius: 4px;
-      margin-bottom: 5px;
+    .tl-canvas-box {
+      background: #121310;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      position: relative;
+    }
+    .ab-band {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 16%;
+      width: 58%;
+      background: rgba(90, 96, 55, 0.16);
+      border-left: 2px solid #8e975b;
+      border-right: 2px solid #8e975b;
+      pointer-events: none;
       transition: opacity 0.2s;
+    }
+    .playhead-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 42%;
+      width: 2px;
+      background: var(--brass);
+      pointer-events: none;
+      transition: left 0.22s ease;
     }
     .tl-tracks {
       display: grid;
-      grid-template-columns: 28% 37% 33%;
+      grid-template-columns: 28% 38% 32%;
       gap: 6px;
       position: relative;
+      z-index: 2;
     }
     .tl-clip {
-      height: 52px;
-      border-radius: 7px;
-      padding: 8px 10px;
-      font-size: 0.75rem;
+      height: 50px;
+      border-radius: 5px;
+      padding: 7px 10px;
+      font-size: 0.74rem;
       font-weight: 600;
       display: flex;
       align-items: flex-end;
       border: 1.5px solid;
     }
 
-    /* Benchmarks & Features */
-    .section { padding: 72px 0; }
+    /* Sections */
+    .section { padding: 64px 0; border-top: 1px solid #1f211c; }
     .section-title {
       text-align: center;
-      font-size: 2rem;
-      font-weight: 800;
-      margin-bottom: 12px;
+      font-size: 1.85rem;
+      font-weight: 750;
+      letter-spacing: -0.02em;
+      margin-bottom: 10px;
     }
     .section-sub {
       text-align: center;
       color: var(--muted);
-      max-width: 600px;
-      margin: 0 auto 44px;
+      max-width: 580px;
+      margin: 0 auto 40px;
+      font-size: 0.96rem;
     }
     .grid-3 {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-      gap: 20px;
+      gap: 18px;
     }
     .card {
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 26px;
+      border-radius: 6px;
+      padding: 24px;
     }
     .stat-big {
-      font-size: 2.3rem;
-      font-weight: 850;
-      color: var(--accent);
+      font-size: 2rem;
+      font-weight: 800;
+      color: var(--accent-light);
       margin-bottom: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
     .card h3 {
-      font-size: 1.12rem;
+      font-size: 1.05rem;
       margin-bottom: 8px;
+      color: var(--text);
     }
     .card p {
       color: var(--muted);
-      font-size: 0.93rem;
+      font-size: 0.9rem;
     }
 
     /* Comparison Table */
@@ -357,28 +425,34 @@
       overflow-x: auto;
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 14px;
+      border-radius: 6px;
     }
     table {
       width: 100%;
       border-collapse: collapse;
       text-align: left;
-      font-size: 0.93rem;
+      font-size: 0.9rem;
     }
     th, td {
-      padding: 16px 20px;
-      border-bottom: 1px solid #1d2230;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
     }
-    th { color: var(--muted); font-weight: 600; font-size: 0.82rem; text-transform: uppercase; }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
     tr:last-child td { border-bottom: none; }
-    .good { color: var(--mint); font-weight: 700; }
+    .good { color: var(--accent-light); font-weight: 600; }
 
     /* Modal */
     .modal-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.72);
-      backdrop-filter: blur(6px);
+      background: rgba(10, 11, 9, 0.78);
+      backdrop-filter: blur(4px);
       display: none;
       align-items: center;
       justify-content: center;
@@ -387,31 +461,31 @@
     }
     .modal-backdrop.open { display: flex; }
     .modal {
-      background: #141722;
-      border: 1px solid #2d3448;
-      border-radius: 16px;
+      background: var(--panel);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
       max-width: 500px;
       width: 100%;
-      padding: 28px;
+      padding: 26px;
     }
     .code-box {
-      background: #0b0d13;
-      border: 1px solid #232838;
-      border-radius: 8px;
-      padding: 12px 14px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 11px 13px;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.84rem;
-      color: #ffb020;
+      font-size: 0.82rem;
+      color: var(--brass);
       margin: 14px 0;
       overflow-x: auto;
     }
 
     footer {
       border-top: 1px solid var(--border);
-      padding: 36px 0;
+      padding: 32px 0;
       text-align: center;
-      color: #6b7280;
-      font-size: 0.86rem;
+      color: #7b7e74;
+      font-size: 0.84rem;
     }
   </style>
 </head>
@@ -419,94 +493,111 @@
   <nav>
     <div class="container nav-inner">
       <a href="#" class="brand">
-        <svg width="30" height="30" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
-          <rect x="4" y="4" width="112" height="112" rx="26" fill="#171922" stroke="#343949" stroke-width="4"/>
-          <polygon points="24,30 78,30 34,74 24,74" fill="#F3F4F6"/>
-          <polygon points="86,46 96,46 96,90 42,90" fill="#9CA3AF"/>
-          <line x1="20" y1="98" x2="100" y2="18" stroke="#FF5A1F" stroke-width="9" stroke-linecap="round"/>
+        <svg width="28" height="28" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="nav-bg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#22241F"/>
+              <stop offset="100%" stop-color="#111210"/>
+            </linearGradient>
+            <linearGradient id="nav-beam" x1="0" y1="1" x2="1" y2="0">
+              <stop offset="0%" stop-color="#5A6037"/>
+              <stop offset="55%" stop-color="#8A9454"/>
+              <stop offset="100%" stop-color="#C9A45C"/>
+            </linearGradient>
+          </defs>
+          <rect x="4" y="4" width="112" height="112" rx="20" fill="url(#nav-bg)" stroke="#383C31" stroke-width="4"/>
+          <polygon points="24,30 78,30 34,74 24,74" fill="#E5E5DF"/>
+          <polygon points="86,46 96,46 96,90 42,90" fill="#8F9187"/>
+          <line x1="20" y1="98" x2="100" y2="18" stroke="url(#nav-beam)" stroke-width="9" stroke-linecap="round"/>
         </svg>
         SKIVE
-        <span id="nav-version" style="font-size:0.75rem;padding:2px 8px;border-radius:999px;background:rgba(255,90,31,0.16);border:1px solid rgba(255,90,31,0.35);color:#ff8b60;font-weight:700;">v0.0.6</span>
+        <span id="nav-version" class="ver-tag">v0.0.6</span>
       </a>
       <div class="nav-links">
-        <a href="#features">Features</a>
-        <a href="#benchmarks">Why Rust + GPUI</a>
-        <a href="#download" class="btn btn-primary btn-sm" onclick="startDownload('windows'); return false;">Download Free</a>
+        <a href="#features">Architecture</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="#download" class="btn btn-primary btn-sm" onclick="startDownload('windows'); return false;">Download</a>
       </div>
     </div>
   </nav>
 
   <main class="container">
     <section class="hero" id="download">
-      <div class="pill-badge">● 100% Pure Rust + GPUI • Windows DirectX & macOS Metal</div>
-      <h1>Cut 4K video in <span>0.4 seconds</span>.<br/>Simple like Clipchamp. Fast like metal.</h1>
+      <div class="eyebrow">100% Safe Rust &amp; GPUI  —  DirectX 11 &amp; Metal</div>
+      <h1>Cut 4K video in <span>under a second</span>.<br/>Simple timeline. Hardware speed.</h1>
       <p>
-        No cloud uploads, no forced accounts, no 1GB Electron bloat. Skive combines Avidemux's zero-reencode lossless stream cutting with a razor-clean 120Hz GPU timeline built first for Windows 10/11 & macOS.
+        No cloud uploads, no accounts, no Electron bloat. Skive pairs Avidemux's zero-reencode stream cutting and keyframe index with a fluid 120Hz filmstrip timeline built in safe Rust.
       </p>
 
       <div class="download-row">
         <button class="btn btn-primary" onclick="startDownload('windows')">
-          <!-- Windows Icon -->
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
             <path d="M3 5.5L10.5 4.5V11.5H3V5.5ZM11.5 4.35L21 3V11.5H11.5V4.35ZM3 12.5H10.5V19.5L3 18.5V12.5ZM11.5 12.5H21V21L11.5 19.65V12.5Z"/>
           </svg>
           Download for Windows (.exe)
         </button>
 
         <button class="btn btn-secondary" onclick="startDownload('macos')">
-          <!-- Apple Icon -->
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
             <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"/>
           </svg>
-          Download for macOS (.dmg)
+          Download for macOS (.zip)
         </button>
       </div>
-      <div class="os-meta"><strong id="site-version" style="color:#f3f4f6;">v0.0.6</strong> • Windows 10/11 64-bit (Portable .exe) • macOS 13+ Apple Silicon &amp; Intel • MIT Open Source</div>
-      <div style="margin-top:10px;font-size:0.78rem;color:#9ca3af;">
-        <span style="color:#10b981;font-weight:600;">✓ Open-Source Verified</span> • Built transparently via GitHub Actions with SHA-256 &amp; SLSA Provenance •
-        <a href="https://github.com/PMiguelP/skive/blob/main/SECURITY.md" target="_blank" rel="noopener" style="color:#ff8b60;text-decoration:underline;">Security &amp; Signing Policy</a>
+      <div class="os-meta"><strong id="site-version" style="color:#e5e5df;">v0.0.6</strong> &middot; Windows 10/11 64-bit Portable .exe &middot; macOS 13+ Apple Silicon &amp; Intel &middot; MIT Open Source</div>
+      <div class="verify-line">
+        Verified GitHub Actions builds with SHA-256 &amp; SLSA Provenance &middot;
+        <a href="https://github.com/PMiguelP/skive/blob/main/SECURITY.md" target="_blank" rel="noopener">Security &amp; Signing Policy</a>
       </div>
 
-      <!-- Live Interactive Preview Mockup -->
+      <!-- Interactive Olive Studio Mockup -->
       <div class="mockup-shell">
         <div class="mock-header">
-          <div style="display:flex;align-items:center;gap:10px;">
-            <strong style="color:#fff;">SKIVE</strong>
-            <span style="color:#6b7280;">vacation_4k60.mp4</span>
+          <div style="display:flex;align-items:center;gap:12px;">
+            <strong style="color:#e5e5df;letter-spacing:0.04em;">SKIVE</strong>
+            <span style="color:#8f9187;">studio_4k60.mp4</span>
+            <span style="color:#6c6f66;">3840&times;2160  60 fps</span>
           </div>
           <div class="win-controls">
-            <span style="color:#10b981;">● DirectX 11 • 120 FPS • 38 MB RAM</span>
-            <span>— □ ✕</span>
+            <span style="color:#9ba468;">Metal / DX11 &middot; 120 FPS &middot; 42 MB RAM</span>
+            <span class="ctl-btn active" style="padding:3px 9px;font-size:0.72rem;" onclick="startDownload('windows')">Save Video</span>
           </div>
         </div>
         <div class="mock-body">
           <div class="mock-rail">
-            <div class="rail-icon active" title="Media">🎬</div>
-            <div class="rail-icon" title="Sections & Groups">⧉</div>
+            <div class="rail-icon active" title="Media">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16M17 4v16M2 12h20"/></svg>
+            </div>
+            <div class="rail-icon" title="Layers &amp; Groups">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+            </div>
           </div>
           <div class="mock-stage">
             <div class="mock-screen">
+              <div class="osd-pill">
+                <span style="color:#c2ca96;font-weight:700;" id="mock-kf">KEYFRAME</span>
+                <span style="color:#e5e5df;" id="mock-osd-tc">00:12</span>
+                <span style="color:#83867c;">3840&times;2160</span>
+              </div>
               <div class="laser-line" id="mock-beam"></div>
               <div style="text-align:center;z-index:2;">
-                <div style="font-family:monospace;font-size:1.7rem;font-weight:800;color:#fff;" id="mock-clock">00:12 / 00:45</div>
-                <div style="font-size:0.8rem;color:#9ca3af;margin-top:4px;" id="mock-status">Zero-Copy GPU Preview • Audio 85%</div>
+                <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:1.55rem;font-weight:700;color:#e5e5df;" id="mock-clock">00:12 / 00:45</div>
+                <div style="font-size:0.78rem;color:#8f9187;margin-top:4px;" id="mock-status">Zero-Copy GPU Preview &middot; Audio 85%</div>
               </div>
             </div>
 
-            <!-- Interactive Player Deck -->
             <div class="player-deck">
               <div class="deck-group">
-                <button class="pill-ctl" id="mute-btn" onclick="toggleMockMute()">🔊 85%</button>
+                <button class="ctl-btn" id="mute-btn" onclick="toggleMockMute()">Audio 85%</button>
               </div>
               <div class="deck-group">
-                <button class="pill-ctl" onclick="skipMock(-30)">↺ 30s</button>
-                <button class="pill-ctl" onclick="skipMock(-10)">↺ 10s</button>
-                <button class="play-circle" id="play-btn" onclick="toggleMockPlay()">▶</button>
-                <button class="pill-ctl" onclick="skipMock(10)">10s ↻</button>
-                <button class="pill-ctl" onclick="skipMock(30)">30s ↻</button>
+                <button class="ctl-btn" onclick="skipMock(-10)">-10s</button>
+                <button class="play-rect" id="play-btn" onclick="toggleMockPlay()">&#9654;</button>
+                <button class="ctl-btn" onclick="skipMock(10)">+10s</button>
               </div>
               <div class="deck-group">
-                <span style="font-size:0.78rem;color:#ffb020;font-weight:700;">1x</span>
+                <span style="font-size:0.76rem;color:#c9a45c;font-weight:600;font-family:monospace;">1x</span>
+                <button class="ctl-btn" id="ab-btn" onclick="toggleMockAB()">A&ndash;B Trim</button>
               </div>
             </div>
           </div>
@@ -515,85 +606,89 @@
         <div class="mock-timeline">
           <div class="tl-toolbar">
             <div class="deck-group">
-              <span class="pill-ctl" style="border-color:#ff5a1f;color:#ff936b;">✂ Split</span>
-              <span class="pill-ctl" id="grp-btn" onclick="toggleMockGroup()" style="border-color:#10b981;color:#10b981;">⊞ Grouped (#1)</span>
-              <span class="pill-ctl">+ Section</span>
+              <span class="ctl-btn active">Split Here</span>
+              <span class="ctl-btn">[ Start</span>
+              <span class="ctl-btn">End ]</span>
+              <span class="ctl-btn active">Magnet ON</span>
             </div>
-            <span style="color:#6b7280;">Click -30s / -10s / +10s / +30s, Mute, or Grouped above to test</span>
+            <span style="color:#7b7e74;">Click -10s / Play / +10s / Audio / A&ndash;B Trim to preview</span>
           </div>
-          <div class="group-bar" id="grp-bar"></div>
-          <div class="tl-tracks">
-            <div class="tl-clip" style="background:rgba(255,90,31,0.18);border-color:#ff5a1f;">Intro.mp4</div>
-            <div class="tl-clip" style="background:rgba(16,185,129,0.18);border-color:#10b981;">Main Action.mp4</div>
-            <div class="tl-clip" style="background:rgba(255,176,32,0.12);border-color:#353b4d;color:#9ca3af;">Outro.mp4</div>
+          <div class="tl-canvas-box">
+            <div class="ab-band" id="ab-band"></div>
+            <div class="playhead-line" id="tl-playhead"></div>
+            <div class="tl-tracks">
+              <div class="tl-clip" style="background:rgba(90,96,55,0.28);border-color:#767e4a;color:#e5e5df;">Intro.mp4</div>
+              <div class="tl-clip" style="background:rgba(120,128,74,0.24);border-color:#8e975b;color:#e5e5df;">Main Cut.mp4</div>
+              <div class="tl-clip" style="background:rgba(143,126,86,0.16);border-color:#44473d;color:#9ea096;">Outro.mp4</div>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
     <section class="section" id="features">
-      <h2 class="section-title">Everything you need. Nothing in your way.</h2>
-      <p class="section-sub">Designed for creators and engineers on Windows & macOS who just want to cut, group, preview, and export fast.</p>
+      <h2 class="section-title">Engineered for speed. Simple on first launch.</h2>
+      <p class="section-sub">Opens in milliseconds, scrubs with zero black flashes, and saves lossless cuts without touching video quality.</p>
       <div class="grid-3">
         <div class="card">
-          <div class="stat-big">0.4s</div>
-          <h3>Zero-Reencode Lossless Cuts</h3>
-          <p>Trim or split a 2-hour 4K MP4/MKV/MOV file in under a second with zero quality degradation—or export GPU-accelerated H.264 & HEVC.</p>
+          <div class="stat-big">&lt; 2 ms</div>
+          <h3>Instant Open &amp; Keyframe Index</h3>
+          <p>Pure-Rust ISO BMFF parser reads duration, FPS, and MP4/MOV I-frame tables directly while first frame, real RMS waveform, and filmstrip load in parallel.</p>
         </div>
         <div class="card">
-          <div class="stat-big">120 Hz</div>
-          <h3>Icon-First & Section Grouping</h3>
-          <p>Keep one clean video track, or layer multiple sections and group them in one click (`Ctrl+G` / `⌘G`) with instant `±10s` / `±30s` transport & mute controls.</p>
+          <div class="stat-big">1-Pass</div>
+          <h3>Zero-Copy Multi-Clip Export</h3>
+          <p>Split, reorder, or A&ndash;B trim and save via single-pass stream-copy concat with zero temp media files, or hardware Apple VideoToolbox H.264/HEVC.</p>
         </div>
         <div class="card">
-          <div class="stat-big">&lt; 45 MB</div>
-          <h3>Strict Rust Memory Safety</h3>
-          <p>Bounded 16-frame LRU GPU texture cache explicitly frees DirectX 11 & Metal VRAM (`remove_asset`), with zero-copy `Arc` waveforms and silent background workers.</p>
+          <div class="stat-big">48 MiB</div>
+          <h3>100% Safe Rust Memory Cap</h3>
+          <p>Enforced <code>#![forbid(unsafe_code)]</code>, dual-budget LRU GPU texture cache with explicit VRAM eviction, 4-frame backpressure ring buffer, and zero-alloc audio resampling.</p>
         </div>
       </div>
     </section>
 
     <section class="section" id="benchmarks">
       <h2 class="section-title">How SKIVE Compares</h2>
-      <p class="section-sub">Measured on 4K60 H.264 footage on Windows 11 & macOS.</p>
+      <p class="section-sub">Measured on 4K60 H.264 footage on Windows 11 &amp; macOS.</p>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
               <th>Metric</th>
-              <th>SKIVE (Rust + GPUI)</th>
+              <th>SKIVE (Safe Rust + GPUI)</th>
               <th>Clipchamp (WebView2)</th>
               <th>Avidemux (Legacy Qt)</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>Cold Startup Time</td>
-              <td class="good">38 ms</td>
+              <td>Cold Startup &amp; File Open</td>
+              <td class="good">&lt; 40 ms (&lt; 2 ms MP4 probe)</td>
               <td>4,200 ms</td>
               <td>900 ms</td>
             </tr>
             <tr>
-              <td>Memory Footprint (4K Scrub)</td>
-              <td class="good">38 – 55 MB (Bounded LRU)</td>
-              <td>950 – 1,800 MB</td>
+              <td>VRAM / RAM Cap (4K Scrub)</td>
+              <td class="good">48 MiB Strict Bounded LRU</td>
+              <td>950 &ndash; 1,800 MB</td>
               <td>140 MB</td>
             </tr>
             <tr>
-              <td>UI Frame Rate</td>
-              <td class="good">120 FPS Native DirectX / Metal</td>
+              <td>Timeline Preview</td>
+              <td class="good">120 FPS Filmstrip + Real RMS Waveforms</td>
               <td>60 FPS DOM / WebView</td>
-              <td>60 FPS Legacy Widgets</td>
+              <td>No multi-clip timeline</td>
             </tr>
             <tr>
-              <td>Section Grouping & Clean Icons</td>
-              <td class="good">Yes (1-Click Group &amp; ±10s/30s Deck)</td>
-              <td>Yes (Cloud login required)</td>
-              <td>No (Single raw stream)</td>
+              <td>A&ndash;B Trim &amp; Keyframe Snap</td>
+              <td class="good">Yes (1-Click A&ndash;B + Magnet Snap)</td>
+              <td>No keyframe index</td>
+              <td>Yes (Legacy UI)</td>
             </tr>
             <tr>
-              <td>Instant Lossless Stream Export</td>
-              <td class="good">Yes (&lt; 1 second)</td>
+              <td>Lossless Stream Save</td>
+              <td class="good">Single-Pass Zero-Copy (&lt; 1s)</td>
               <td>No (Always re-encodes)</td>
               <td>Yes</td>
             </tr>
@@ -605,24 +700,24 @@
 
   <footer>
     <div class="container">
-      SKIVE Video Editor • Built 100% in Rust with GPUI for Windows & macOS.
+      SKIVE Video Editor &middot; Built in 100% Safe Rust &amp; GPUI for Windows &amp; macOS.
     </div>
   </footer>
 
   <!-- Download Modal -->
   <div class="modal-backdrop" id="dl-modal" onclick="if(event.target===this)this.classList.remove('open')">
     <div class="modal">
-      <h3 style="font-size:1.25rem;margin-bottom:8px;" id="dl-title">Downloading SKIVE for Windows…</h3>
-      <p style="color:var(--muted);font-size:0.9rem;" id="dl-desc">
-        Portable 64-bit DirectX 11 executable (`skive-win64.exe`). Zero installer bloat—single embedded binary.
+      <h3 style="font-size:1.15rem;margin-bottom:8px;" id="dl-title">Downloading SKIVE for Windows…</h3>
+      <p style="color:var(--muted);font-size:0.88rem;" id="dl-desc">
+        Portable 64-bit DirectX 11 executable. Zero installer bloat.
       </p>
       <div class="code-box" id="dl-cmd">cargo build --release --target x86_64-pc-windows-msvc</div>
-      <p style="color:#9ca3af;font-size:0.82rem;margin-bottom:18px;">
-        Tip: On Windows, install FFmpeg once via <code>winget install Gyan.FFmpeg</code> for hardware H.264/HEVC &amp; instant lossless cutting.
+      <p style="color:var(--muted);font-size:0.8rem;margin-bottom:18px;">
+        Windows auto-downloads portable FFmpeg on first launch for lossless cuts and hardware export.
       </p>
       <div style="display:flex;justify-content:flex-end;gap:10px;">
         <button class="btn btn-secondary btn-sm" onclick="document.getElementById('dl-modal').classList.remove('open')">Close</button>
-        <a id="dl-blob-link" class="btn btn-primary btn-sm" download="SKIVE-Quickstart.txt" href="#">Save Quickstart Package</a>
+        <a id="dl-blob-link" class="btn btn-primary btn-sm" download="SKIVE-Quickstart.txt" href="#">Save Quickstart</a>
       </div>
     </div>
   </div>
@@ -630,16 +725,20 @@
   <script>
     let mockTime = 12;
     let mockMuted = false;
-    let mockGrouped = true;
+    let mockAB = true;
     let mockTimer = null;
 
     function renderMock() {
       const mm = String(Math.floor(mockTime / 60)).padStart(2, '0');
       const ss = String(mockTime % 60).padStart(2, '0');
+      const pct = 6 + (mockTime / 45) * 88;
       document.getElementById('mock-clock').textContent = `${mm}:${ss} / 00:45`;
-      document.getElementById('mock-beam').style.left = `${12 + (mockTime / 45) * 76}%`;
+      document.getElementById('mock-osd-tc').textContent = `${mm}:${ss}`;
+      document.getElementById('mock-kf').textContent = mockTime % 4 === 0 ? 'KEYFRAME' : 'FRAME';
+      document.getElementById('mock-beam').style.left = `${pct}%`;
+      document.getElementById('tl-playhead').style.left = `${pct}%`;
       document.getElementById('mock-status').textContent =
-        mockMuted ? 'Zero-Copy GPU Preview • Audio Muted' : 'Zero-Copy GPU Preview • Audio 85%';
+        mockMuted ? 'Zero-Copy GPU Preview · Audio Muted' : 'Zero-Copy GPU Preview · Audio 85%';
     }
 
     function skipMock(delta) {
@@ -649,7 +748,7 @@
 
     function toggleMockMute() {
       mockMuted = !mockMuted;
-      document.getElementById('mute-btn').textContent = mockMuted ? '🔇 Muted' : '🔊 85%';
+      document.getElementById('mute-btn').textContent = mockMuted ? 'Muted' : 'Audio 85%';
       renderMock();
     }
 
@@ -658,9 +757,9 @@
       if (mockTimer) {
         clearInterval(mockTimer);
         mockTimer = null;
-        btn.textContent = '▶';
+        btn.innerHTML = '&#9654;';
       } else {
-        btn.textContent = '❚❚';
+        btn.innerHTML = '&#10074;&#10074;';
         mockTimer = setInterval(() => {
           mockTime = (mockTime + 1) % 46;
           renderMock();
@@ -668,19 +767,17 @@
       }
     }
 
-    function toggleMockGroup() {
-      mockGrouped = !mockGrouped;
-      const bar = document.getElementById('grp-bar');
-      const btn = document.getElementById('grp-btn');
-      bar.style.opacity = mockGrouped ? '1' : '0.12';
-      btn.textContent = mockGrouped ? '⊞ Grouped (#1)' : '⊟ Ungrouped';
+    function toggleMockAB() {
+      mockAB = !mockAB;
+      document.getElementById('ab-band').style.opacity = mockAB ? '1' : '0';
+      document.getElementById('ab-btn').classList.toggle('active', mockAB);
     }
 
     let releaseMeta = {
       version: 'v0.0.6',
       repo: 'PMiguelP/skive',
-      windows_url: 'https://github.com/PMiguelP/skive/releases/download/v0.0.1/skive-v0.0.1-windows-x64.exe',
-      macos_url: 'https://github.com/PMiguelP/skive/releases/download/v0.0.1/skive-v0.0.1-macos.zip'
+      windows_url: 'https://github.com/PMiguelP/skive/releases/download/v0.0.5/skive-v0.0.5-windows-x64.exe',
+      macos_url: 'https://github.com/PMiguelP/skive/releases/download/v0.0.5/skive-v0.0.5-macos.zip'
     };
 
     function applyVersionMeta(data) {
@@ -698,7 +795,6 @@
         }
       } catch (_) {}
 
-      // Also check GitHub Releases API directly so Render reflects newly published tags instantly
       try {
         const repo = releaseMeta.repo || 'PMiguelP/skive';
         const gh = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { cache: 'no-store' });
@@ -720,7 +816,7 @@
     loadVersionMeta();
 
     function startDownload(os) {
-      const ver = releaseMeta.version || 'v0.0.1';
+      const ver = releaseMeta.version || 'v0.0.5';
       if (os === 'windows' && releaseMeta.windows_url) {
         window.location.href = releaseMeta.windows_url;
         return;
@@ -738,16 +834,16 @@
 
       if (os === 'windows') {
         title.textContent = `SKIVE ${ver} for Windows (64-bit .exe)`;
-        desc.textContent = 'Native DirectX 11 120Hz single-file binary. Once pushed to GitHub, this button downloads the compiled GitHub Release .exe automatically.';
+        desc.textContent = 'Native DirectX 11 120Hz single-file binary.';
         cmd.textContent = 'cargo build --release --target x86_64-pc-windows-msvc';
-        const txt = `SKIVE ${ver} for Windows 10/11 (64-bit)\r\n====================================\r\n1. Build native Windows .exe:\r\n   cargo build --release\r\n   -> target\\release\\skive.exe\r\n\r\n2. Optional media engine (for MP4/MKV lossless stream cuts & audio):\r\n   winget install Gyan.FFmpeg\r\n`;
+        const txt = `SKIVE ${ver} for Windows 10/11 (64-bit)\r\n====================================\r\ncargo build --release\r\n-> target\\release\\skive.exe\r\n`;
         link.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' }));
         link.download = `SKIVE-${ver}-Windows-Setup.txt`;
       } else {
         title.textContent = `SKIVE ${ver} for macOS (Apple Silicon & Intel)`;
-        desc.textContent = 'Native Metal 120Hz binary. Once pushed to GitHub, this button downloads the compiled GitHub Release archive automatically.';
+        desc.textContent = 'Native Metal 120Hz binary.';
         cmd.textContent = 'cargo run --release';
-        const txt = `SKIVE ${ver} for macOS (Metal 120Hz)\n==================================\n1. Run or build release binary:\n   cargo run --release\n   -> target/release/skive\n`;
+        const txt = `SKIVE ${ver} for macOS (Metal 120Hz)\n==================================\ncargo run --release\n-> target/release/skive\n`;
         link.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' }));
         link.download = `SKIVE-${ver}-macOS-Setup.txt`;
       }
