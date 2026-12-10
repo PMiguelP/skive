@@ -472,7 +472,7 @@ fn run_windows_wasapi_loop(
     let desired_format = WaveFormat::new(
         32,
         32,
-        SampleType::Float,
+        &SampleType::Float,
         MIXER_SAMPLE_RATE as usize,
         MIXER_CHANNELS,
         None,
@@ -520,7 +520,7 @@ fn run_windows_wasapi_loop(
         };
 
         if client
-            .initialize_client(&desired_format, Direction::Capture, mode, None)
+            .initialize_client(&desired_format, &Direction::Capture, &mode)
             .is_err()
         {
             meter.set_attached(false);
