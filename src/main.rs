@@ -2,6 +2,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod audio;
+mod capture;
 mod media;
 mod timeline;
 mod updater;
@@ -23,6 +24,10 @@ use gpui::{
 };
 
 use crate::audio::{extract_real_waveform_peaks, NativeAudioEngine};
+use crate::capture::config::CaptureTarget;
+use crate::capture::hotkeys::{next_hotkey_preset, HotkeyAction};
+use crate::capture::video::CaptureSessionState;
+use crate::capture::{scan_clips_dir, CaptureController, CaptureTelemetrySnapshot, SavedClipEntry};
 use crate::media::{
     cleanup_cache_dir, decode_bytes_to_render_image, ensure_ffmpeg_installed,
     ensure_macos_exporter, export_timeline_clips, extract_filmstrip_thumbs, extract_frame_bytes,
@@ -109,10 +114,24 @@ enum DrawerTab {
     Sections,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WorkspaceMode {
+    Edit,
+    Capture,
+    Clips,
+}
+
 struct SkiveEditor {
     focus_handle: FocusHandle,
+    workspace_mode: WorkspaceMode,
     drawer_open: bool,
     drawer_tab: DrawerTab,
+
+    // All-in-one Windows Capture + Replay Buffer + Multi-Track Per-App Audio + Hotkeys/Tray
+    capture: CaptureController,
+    capture_telemetry: CaptureTelemetrySnapshot,
+    saved_clips: Vec<SavedClipEntry>,
+    capture_busy: bool,
 
     timeline: TimelineState,
     loaded_media: Option<MediaProbe>,
@@ -167,10 +186,24 @@ impl SkiveEditor {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle);
 
+        let mut capture = CaptureController::new();
+        let auto_start_replay = capture.config.replay.auto_start_on_launch;
+        let saved_clips = scan_clips_dir(&capture.config.output_dir);
+        let capture_telemetry = capture.telemetry();
+
+        if auto_start_replay && find_tool("ffmpeg").is_some() {
+            let _ = capture.start_replay_buffer();
+        }
+
         let editor = Self {
             focus_handle,
+            workspace_mode: WorkspaceMode::Edit,
             drawer_open: false,
             drawer_tab: DrawerTab::Media,
+            capture,
+            capture_telemetry,
+            saved_clips,
+            capture_busy: false,
             timeline: TimelineState::new_empty(),
             loaded_media: None,
             frame_cache: BoundedFrameCache::new(),
@@ -211,7 +244,174 @@ impl SkiveEditor {
         Self::spawn_update_watcher(cx);
         Self::spawn_ffmpeg_bootstrap(cx);
         Self::spawn_macos_exporter_warmup(cx);
+        Self::spawn_capture_poller(cx);
         editor
+    }
+
+    fn spawn_capture_poller(cx: &mut Context<Self>) {
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| loop {
+            bg.timer(Duration::from_millis(65)).await;
+            let keep_running = this
+                .update(cx, |editor, cx| {
+                    let actions = editor.capture.poll_hotkeys();
+                    for action in actions {
+                        editor.handle_hotkey_action(action, cx);
+                    }
+                    let running = editor.capture.is_running();
+                    if running || editor.workspace_mode == WorkspaceMode::Capture {
+                        editor.capture_telemetry = editor.capture.telemetry();
+                        cx.notify();
+                    }
+                })
+                .is_ok();
+            if !keep_running {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    fn handle_hotkey_action(&mut self, action: HotkeyAction, cx: &mut Context<Self>) {
+        match action {
+            HotkeyAction::SaveReplay => self.trigger_save_replay(None, cx),
+            HotkeyAction::SaveFullReplay => self.trigger_save_replay(Some(0), cx),
+            HotkeyAction::Screenshot => self.trigger_screenshot(cx),
+            HotkeyAction::ToggleRecording => self.toggle_recording(cx),
+            HotkeyAction::ToggleReplayBuffer => self.toggle_replay_buffer(cx),
+        }
+    }
+
+    fn toggle_replay_buffer(&mut self, cx: &mut Context<Self>) {
+        if self.capture.is_running()
+            && self.capture_telemetry.state == CaptureSessionState::ReplayActive
+        {
+            self.capture.stop_capture();
+            self.capture_telemetry = self.capture.telemetry();
+            self.status_text = "Replay Buffer stopped".into();
+        } else {
+            match self.capture.start_replay_buffer() {
+                Ok(()) => {
+                    self.capture_telemetry = self.capture.telemetry();
+                    self.status_text = format!(
+                        "Replay Buffer active ({}s rolling) • Press {} to clip",
+                        self.capture.config.replay.duration_secs,
+                        self.capture.config.hotkeys.save_replay
+                    )
+                    .into();
+                }
+                Err(err) => {
+                    self.status_text = format!("Replay Buffer error: {err}").into();
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn toggle_recording(&mut self, cx: &mut Context<Self>) {
+        if self.capture.is_running()
+            && self.capture_telemetry.state == CaptureSessionState::Recording
+        {
+            match self.capture.stop_and_save_recording() {
+                Ok(path) => {
+                    self.capture_telemetry = self.capture.telemetry();
+                    self.refresh_saved_clips();
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.display().to_string());
+                    self.status_text = format!("Saved recording: {name}").into();
+                }
+                Err(err) => {
+                    self.status_text = format!("Stop recording failed: {err}").into();
+                }
+            }
+        } else {
+            match self.capture.start_recording() {
+                Ok(()) => {
+                    self.capture_telemetry = self.capture.telemetry();
+                    self.status_text = "Recording started (Hybrid MP4)".into();
+                }
+                Err(err) => {
+                    self.status_text = format!("Recording error: {err}").into();
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn trigger_save_replay(&mut self, override_secs: Option<u32>, cx: &mut Context<Self>) {
+        if self.capture_busy {
+            return;
+        }
+        if !self.capture.is_running() {
+            self.status_text = "Start Replay Buffer first before saving a clip".into();
+            cx.notify();
+            return;
+        }
+        self.capture_busy = true;
+        match self.capture.save_replay_clip(override_secs) {
+            Ok(path) => {
+                self.refresh_saved_clips();
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                self.status_text = format!("Clip saved: {name}").into();
+            }
+            Err(err) => {
+                self.status_text = format!("Save clip failed: {err}").into();
+            }
+        }
+        self.capture_busy = false;
+        cx.notify();
+    }
+
+    fn trigger_screenshot(&mut self, cx: &mut Context<Self>) {
+        match self.capture.take_screenshot() {
+            Ok(path) => {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                self.status_text = format!("Screenshot saved: {name}").into();
+            }
+            Err(err) => {
+                self.status_text = format!("Screenshot failed: {err}").into();
+            }
+        }
+        cx.notify();
+    }
+
+    fn prompt_choose_clips_dir(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Select SKIVE Clips Output Folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(dir) = paths.into_iter().next() {
+                    let _ = this.update(cx, |editor, cx| {
+                        editor.capture.config.output_dir = dir;
+                        editor.capture.persist_config();
+                        editor.refresh_saved_clips();
+                        editor.status_text = format!(
+                            "Clips folder set: {}",
+                            editor.capture.config.output_dir.display()
+                        )
+                        .into();
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn refresh_saved_clips(&mut self) {
+        self.saved_clips = scan_clips_dir(&self.capture.config.output_dir);
     }
 
     fn spawn_macos_exporter_warmup(cx: &mut Context<Self>) {
@@ -246,6 +446,12 @@ impl SkiveEditor {
                 .await;
             if ok {
                 let _ = this.update(cx, |editor, cx| {
+                    if editor.capture.config.replay.auto_start_on_launch
+                        && !editor.capture.is_running()
+                    {
+                        let _ = editor.capture.start_replay_buffer();
+                        editor.capture_telemetry = editor.capture.telemetry();
+                    }
                     if editor.is_playing {
                         editor.sync_video_stream();
                     } else if editor.loaded_media.is_none() {
@@ -1185,6 +1391,41 @@ impl SkiveEditor {
                             cx.notify();
                         }),
                     ))
+                    .child(
+                        div()
+                            .h(px(16.))
+                            .w(px(1.))
+                            .bg(rgb(0x2E312A)),
+                    )
+                    // Workspace Mode Switcher: Edit | Capture | Clips
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .p(px(2.))
+                            .rounded(px(6.))
+                            .bg(rgb(0x111210))
+                            .border_1()
+                            .border_color(rgb(0x2A2D26))
+                            .child(self.mode_tab_btn("tab-edit", "Edit", WorkspaceMode::Edit, cx))
+                            .child(self.mode_tab_btn(
+                                "tab-capture",
+                                if self.capture.is_running() {
+                                    "Capture ●"
+                                } else {
+                                    "Capture"
+                                },
+                                WorkspaceMode::Capture,
+                                cx,
+                            ))
+                            .child(self.mode_tab_btn(
+                                "tab-clips",
+                                &format!("Clips ({})", self.saved_clips.len()),
+                                WorkspaceMode::Clips,
+                                cx,
+                            )),
+                    )
                     .child(
                         div()
                             .h(px(16.))
@@ -3223,6 +3464,1109 @@ fn rail_tab_btn(
         }))
 }
 
+impl SkiveEditor {
+    fn mode_tab_btn(
+        &self,
+        id: &'static str,
+        label: &str,
+        mode: WorkspaceMode,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let active = self.workspace_mode == mode;
+        let label_owned = label.to_string();
+        div()
+            .id(id)
+            .px_2p5()
+            .py_1()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .bg(if active { rgb(0x5A6037) } else { rgb(0x111210) })
+            .hover(|s| s.bg(if active { rgb(0x686F40) } else { rgb(0x21231E) }))
+            .text_xs()
+            .font_weight(if active {
+                gpui::FontWeight::SEMIBOLD
+            } else {
+                gpui::FontWeight::MEDIUM
+            })
+            .text_color(if active { rgb(0xF3F4EC) } else { rgb(0x9FA398) })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.workspace_mode = mode;
+                if mode == WorkspaceMode::Clips {
+                    this.refresh_saved_clips();
+                } else if mode == WorkspaceMode::Capture {
+                    this.capture_telemetry = this.capture.telemetry();
+                }
+                cx.notify();
+            }))
+            .child(label_owned)
+    }
+
+    fn render_capture_workspace(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let cfg = &self.capture.config;
+        let tel = &self.capture_telemetry;
+        let replay_active =
+            self.capture.is_running() && tel.state == CaptureSessionState::ReplayActive;
+        let rec_active = self.capture.is_running() && tel.state == CaptureSessionState::Recording;
+        let est_ram = cfg.estimated_ram_mb();
+
+        let quick_label = if cfg.replay.quick_clip_secs == 0 {
+            format!("Full ({}s)", cfg.replay.duration_secs)
+        } else {
+            format!("Last {}s", cfg.replay.quick_clip_secs)
+        };
+
+        div()
+            .flex_1()
+            .w_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(rgb(0x111210))
+            // Main 3-column Capture Studio Deck
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .min_h_0()
+                    .p_3()
+                    .gap_3()
+                    .flex()
+                    .flex_row()
+                    // LEFT: Video & Encoder Settings (OBS Output + Video reverse-engineered)
+                    .child(
+                        div()
+                            .w(px(300.))
+                            .h_full()
+                            .rounded(px(8.))
+                            .bg(rgb(0x171815))
+                            .border_1()
+                            .border_color(rgb(0x2A2D26))
+                            .p_3()
+                            .flex()
+                            .flex_col()
+                            .gap_2p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xC9A45C))
+                                    .child("VIDEO & HARDWARE ENCODER"),
+                            )
+                            // Target
+                            .child(self.capture_setting_row(
+                                "cap-target",
+                                "Source",
+                                cfg.video.target.label(),
+                                cx.listener(|this, _, _, cx| {
+                                    this.capture.config.video.target = match &this.capture.config.video.target {
+                                        CaptureTarget::PrimaryMonitor => CaptureTarget::MonitorIndex(1),
+                                        CaptureTarget::MonitorIndex(_) => CaptureTarget::ActiveGame,
+                                        _ => CaptureTarget::PrimaryMonitor,
+                                    };
+                                    this.capture.persist_config();
+                                    cx.notify();
+                                }),
+                            ))
+                            // Encoder
+                            .child(self.capture_setting_row(
+                                "cap-encoder",
+                                "Encoder",
+                                cfg.video.encoder.label().into(),
+                                cx.listener(|this, _, _, cx| {
+                                    this.capture.config.video.encoder =
+                                        this.capture.config.video.encoder.next();
+                                    this.capture.persist_config();
+                                    cx.notify();
+                                }),
+                            ))
+                            // Resolution & FPS
+                            .child(self.capture_setting_row(
+                                "cap-res-fps",
+                                "Canvas / FPS",
+                                format!("{}×{} @ {} FPS", cfg.video.width, cfg.video.height, cfg.video.fps),
+                                cx.listener(|this, _, _, cx| {
+                                    let (w, h, fps) = match (this.capture.config.video.height, this.capture.config.video.fps) {
+                                        (1080, 60) => (1920, 1080, 120),
+                                        (1080, 120) => (2560, 1440, 60),
+                                        (1440, 60) => (1920, 1080, 30),
+                                        _ => (1920, 1080, 60),
+                                    };
+                                    this.capture.config.video.width = w;
+                                    this.capture.config.video.height = h;
+                                    this.capture.config.video.fps = fps;
+                                    this.capture.persist_config();
+                                    cx.notify();
+                                }),
+                            ))
+                            // Rate Control & Bitrate
+                            .child(self.capture_setting_row(
+                                "cap-rc",
+                                "Rate Control",
+                                cfg.video.rate_control.label().into(),
+                                cx.listener(|this, _, _, cx| {
+                                    this.capture.config.video.rate_control =
+                                        this.capture.config.video.rate_control.toggle();
+                                    this.capture.persist_config();
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(self.capture_setting_row(
+                                "cap-bitrate",
+                                "Bitrate",
+                                format!("{} Kbps", cfg.video.bitrate_kbps),
+                                cx.listener(|this, _, _, cx| {
+                                    this.capture.config.video.bitrate_kbps = match this.capture.config.video.bitrate_kbps {
+                                        12_000 => 18_000,
+                                        18_000 => 24_000,
+                                        24_000 => 35_000,
+                                        35_000 => 50_000,
+                                        _ => 12_000,
+                                    };
+                                    this.capture.persist_config();
+                                    cx.notify();
+                                }),
+                            ))
+                            // Container / GOP / B-Frames summary
+                            .child(
+                                div()
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .rounded(px(5.))
+                                    .bg(rgb(0x1E201C))
+                                    .border_1()
+                                    .border_color(rgb(0x2D3028))
+                                    .text_xs()
+                                    .text_color(rgb(0x9FA398))
+                                    .child(format!(
+                                        "Hybrid MP4 • GOP {}s • {} B-frames • High",
+                                        cfg.video.keyframe_interval_secs, cfg.video.max_b_frames
+                                    )),
+                            )
+                            // Clips Output Folder
+                            .child(
+                                div()
+                                    .mt_1()
+                                    .pt_2()
+                                    .border_t_1()
+                                    .border_color(rgb(0x2A2D26))
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(0x83867C))
+                                            .child("Output Folder"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-choose-clips-dir")
+                                            .px_2p5()
+                                            .py_1p5()
+                                            .rounded(px(5.))
+                                            .bg(rgb(0x1E201C))
+                                            .border_1()
+                                            .border_color(rgb(0x34382F))
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(rgb(0x272A24)))
+                                            .text_xs()
+                                            .text_color(rgb(0xD6D7CF))
+                                            .truncate()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.prompt_choose_clips_dir(cx);
+                                            }))
+                                            .child(cfg.output_dir.display().to_string()),
+                                    ),
+                            ),
+                    )
+                    // CENTER: Zero-Overhead Preview Card + Replay Buffer ("Memória de Repetição")
+                    .child(
+                        div()
+                            .flex_1()
+                            .h_full()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            // Preview Card (Disabled by default for 0% GPU overhead)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .w_full()
+                                    .rounded(px(8.))
+                                    .bg(rgb(0x141512))
+                                    .border_1()
+                                    .border_color(rgb(0x2A2D26))
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(0xB8BCB0))
+                                            .child(if cfg.preview_enabled {
+                                                "Live Capture Preview Active"
+                                            } else {
+                                                "Preview Disabled (0% UI GPU Overhead)"
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(0x787C72))
+                                            .child(if self.capture.is_running() {
+                                                format!(
+                                                    "{} • {} • {:.0}s buffered ({:.1} MiB RAM)",
+                                                    tel.state.label(),
+                                                    tel.active_encoder,
+                                                    tel.buffered_secs,
+                                                    tel.ram_mb
+                                                )
+                                            } else {
+                                                "Windows DXGI zero-copy capture ready — no DLL hooks, anti-cheat safe".into()
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-toggle-cap-preview")
+                                            .px_3()
+                                            .py_1()
+                                            .rounded(px(5.))
+                                            .bg(rgb(0x232620))
+                                            .border_1()
+                                            .border_color(rgb(0x363A30))
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(rgb(0x2E322A)))
+                                            .text_xs()
+                                            .text_color(rgb(0xD6D7CF))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.capture.config.preview_enabled =
+                                                    !this.capture.config.preview_enabled;
+                                                this.capture.persist_config();
+                                                cx.notify();
+                                            }))
+                                            .child(if cfg.preview_enabled {
+                                                "Disable Preview"
+                                            } else {
+                                                "Enable Preview"
+                                            }),
+                                    ),
+                            )
+                            // Replay Buffer ("Memória de Repetição") Card
+                            .child(
+                                div()
+                                    .w_full()
+                                    .rounded(px(8.))
+                                    .bg(rgb(0x171815))
+                                    .border_1()
+                                    .border_color(rgb(0x2A2D26))
+                                    .p_3()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(0xC9A45C))
+                                                    .child("REPLAY BUFFER (MEMÓRIA DE REPETIÇÃO)"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(rgb(0x9FA398))
+                                                    .child(format!("Est. RAM: ~{est_ram} MB")),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .flex_wrap()
+                                            .child(self.capture_toggle_pill(
+                                                "btn-autostart-replay",
+                                                "Auto-start on launch",
+                                                cfg.replay.auto_start_on_launch,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.capture.config.replay.auto_start_on_launch =
+                                                        !this.capture.config.replay.auto_start_on_launch;
+                                                    this.capture.persist_config();
+                                                    cx.notify();
+                                                }),
+                                            ))
+                                            .child(self.capture_toggle_pill(
+                                                "btn-multitrack-audio",
+                                                "Multi-Track Audio (Mute Stems Later)",
+                                                cfg.multitrack_audio,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.capture.config.multitrack_audio =
+                                                        !this.capture.config.multitrack_audio;
+                                                    this.capture.persist_config();
+                                                    cx.notify();
+                                                }),
+                                            ))
+                                            .child(self.capture_toggle_pill(
+                                                "btn-nvme-spill",
+                                                "NVMe Spill (<64MB RAM)",
+                                                cfg.replay.nvme_spill,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.capture.config.replay.nvme_spill =
+                                                        !this.capture.config.replay.nvme_spill;
+                                                    this.capture.persist_config();
+                                                    cx.notify();
+                                                }),
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_3()
+                                            .child(self.capture_setting_row(
+                                                "btn-replay-dur",
+                                                "Buffer Window",
+                                                format!("{} s ({} min)", cfg.replay.duration_secs, cfg.replay.duration_secs / 60),
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.capture.config.replay.duration_secs = match this.capture.config.replay.duration_secs {
+                                                        60 => 300,
+                                                        300 => 600,
+                                                        600 => 900,
+                                                        900 => 1800,
+                                                        _ => 60,
+                                                    };
+                                                    this.capture.persist_config();
+                                                    cx.notify();
+                                                }),
+                                            ))
+                                            .child(self.capture_setting_row(
+                                                "btn-quick-clip-dur",
+                                                "F9 Clip Length",
+                                                quick_label,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.capture.config.replay.quick_clip_secs = match this.capture.config.replay.quick_clip_secs {
+                                                        0 => 30,
+                                                        30 => 60,
+                                                        60 => 120,
+                                                        120 => 300,
+                                                        _ => 0,
+                                                    };
+                                                    this.capture.persist_config();
+                                                    cx.notify();
+                                                }),
+                                            )),
+                                    ),
+                            ),
+                    )
+                    // RIGHT: Controls & Customizable Global Hotkeys
+                    .child(
+                        div()
+                            .w(px(280.))
+                            .h_full()
+                            .rounded(px(8.))
+                            .bg(rgb(0x171815))
+                            .border_1()
+                            .border_color(rgb(0x2A2D26))
+                            .p_3()
+                            .flex()
+                            .flex_col()
+                            .gap_2p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xC9A45C))
+                                    .child("CONTROLS"),
+                            )
+                            // Start/Stop Replay Buffer + Save Clip button
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .id("btn-start-stop-replay")
+                                            .flex_1()
+                                            .py_2()
+                                            .px_3()
+                                            .rounded(px(6.))
+                                            .bg(if replay_active {
+                                                rgb(0x5A6037)
+                                            } else {
+                                                rgb(0x232620)
+                                            })
+                                            .border_1()
+                                            .border_color(if replay_active {
+                                                rgb(0x8A9454)
+                                            } else {
+                                                rgb(0x383C33)
+                                            })
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(rgb(0x697042)))
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(0xF3F4EC))
+                                            .text_center()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.toggle_replay_buffer(cx);
+                                            }))
+                                            .child(if replay_active {
+                                                "Stop Replay Buffer"
+                                            } else {
+                                                "Start Replay Buffer"
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-save-replay-now")
+                                            .py_2()
+                                            .px_2p5()
+                                            .rounded(px(6.))
+                                            .bg(rgb(0x3D4226))
+                                            .border_1()
+                                            .border_color(rgb(0x6D7545))
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(rgb(0x4F5631)))
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(rgb(0xF3F4EC))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.trigger_save_replay(None, cx);
+                                            }))
+                                            .child("Save"),
+                                    ),
+                            )
+                            // Start/Stop Recording
+                            .child(
+                                div()
+                                    .id("btn-toggle-recording")
+                                    .w_full()
+                                    .py_2()
+                                    .px_3()
+                                    .rounded(px(6.))
+                                    .bg(if rec_active {
+                                        rgb(0x7A2E2E)
+                                    } else {
+                                        rgb(0x232620)
+                                    })
+                                    .border_1()
+                                    .border_color(if rec_active {
+                                        rgb(0xB84A4A)
+                                    } else {
+                                        rgb(0x383C33)
+                                    })
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(0x32362E)))
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(rgb(0xE5E5DF))
+                                    .text_center()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_recording(cx);
+                                    }))
+                                    .child(if rec_active {
+                                        "Stop & Save Recording"
+                                    } else {
+                                        "Start Recording"
+                                    }),
+                            )
+                            // Instant Screenshot
+                            .child(
+                                div()
+                                    .id("btn-take-screenshot")
+                                    .w_full()
+                                    .py_1p5()
+                                    .px_3()
+                                    .rounded(px(6.))
+                                    .bg(rgb(0x1E201C))
+                                    .border_1()
+                                    .border_color(rgb(0x32362D))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(0x292C26)))
+                                    .text_xs()
+                                    .text_color(rgb(0xD6D7CF))
+                                    .text_center()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.trigger_screenshot(cx);
+                                    }))
+                                    .child(format!("Take Screenshot ({})", cfg.hotkeys.screenshot)),
+                            )
+                            // Customizable Global Hotkeys
+                            .child(
+                                div()
+                                    .mt_1()
+                                    .pt_2()
+                                    .border_t_1()
+                                    .border_color(rgb(0x2A2D26))
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(0xC9A45C))
+                                            .child("GLOBAL HOTKEYS (CLICK TO CHANGE)"),
+                                    )
+                                    .child(self.capture_setting_row(
+                                        "hk-save-replay",
+                                        "Save Replay",
+                                        display_hk(&cfg.hotkeys.save_replay),
+                                        cx.listener(|this, _, _, cx| {
+                                            this.capture.config.hotkeys.save_replay =
+                                                next_hotkey_preset(&this.capture.config.hotkeys.save_replay);
+                                            this.capture.rebind_hotkeys();
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .child(self.capture_setting_row(
+                                        "hk-save-full",
+                                        "Save Full Buffer",
+                                        display_hk(&cfg.hotkeys.save_full_replay),
+                                        cx.listener(|this, _, _, cx| {
+                                            this.capture.config.hotkeys.save_full_replay =
+                                                next_hotkey_preset(&this.capture.config.hotkeys.save_full_replay);
+                                            this.capture.rebind_hotkeys();
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .child(self.capture_setting_row(
+                                        "hk-screenshot",
+                                        "Screenshot",
+                                        display_hk(&cfg.hotkeys.screenshot),
+                                        cx.listener(|this, _, _, cx| {
+                                            this.capture.config.hotkeys.screenshot =
+                                                next_hotkey_preset(&this.capture.config.hotkeys.screenshot);
+                                            this.capture.rebind_hotkeys();
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .child(self.capture_setting_row(
+                                        "hk-recording",
+                                        "Toggle Record",
+                                        display_hk(&cfg.hotkeys.toggle_recording),
+                                        cx.listener(|this, _, _, cx| {
+                                            this.capture.config.hotkeys.toggle_recording =
+                                                next_hotkey_preset(&this.capture.config.hotkeys.toggle_recording);
+                                            this.capture.rebind_hotkeys();
+                                            cx.notify();
+                                        }),
+                                    )),
+                            ),
+                    ),
+            )
+            // BOTTOM DOCK: Real-Time Per-App Audio Mixer ("Misturador de Áudio")
+            .child(self.render_audio_mixer_dock(cx))
+            // STATUS BAR
+            .child(
+                div()
+                    .h(px(28.))
+                    .w_full()
+                    .px_3()
+                    .bg(rgb(0x141512))
+                    .border_t_1()
+                    .border_color(rgb(0x2A2D26))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_xs()
+                    .text_color(rgb(0x8E9287))
+                    .child(
+                        if let Some(err) = &tel.last_error {
+                            format!("Capture notice: {err}")
+                        } else {
+                            self.status_text.to_string()
+                        },
+                    )
+                    .child(format!(
+                        "{}  •  {}  •  {:.0}s / {}s  •  {:.1} MiB  •  {:.1} FPS{}",
+                        tel.state.label(),
+                        tel.active_encoder,
+                        tel.buffered_secs,
+                        cfg.replay.duration_secs,
+                        tel.ram_mb,
+                        tel.fps,
+                        if tel.recoveries > 0 {
+                            format!("  •  {} recoveries", tel.recoveries)
+                        } else {
+                            String::new()
+                        }
+                    )),
+            )
+    }
+
+    fn render_audio_mixer_dock(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let sources = self.capture.config.audio_sources.clone();
+        let meters = self.capture_telemetry.audio_meters.clone();
+
+        div()
+            .h(px(210.))
+            .w_full()
+            .px_3()
+            .pb_2()
+            .child(
+                div()
+                    .size_full()
+                    .rounded(px(8.))
+                    .bg(rgb(0x171815))
+                    .border_1()
+                    .border_color(rgb(0x2A2D26))
+                    .p_3()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xC9A45C))
+                                    .child("PER-APP AUDIO MIXER (WASAPI PROCESS LOOPBACK • MULTI-TRACK)"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(self.add_app_chip("add-discord", "+ Discord", "Discord", "Discord.exe", cx))
+                                    .child(self.add_app_chip("add-edge", "+ Edge", "Edge", "msedge.exe", cx))
+                                    .child(self.add_app_chip("add-firefox", "+ Firefox", "Firefox", "firefox.exe", cx)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .overflow_hidden()
+                            .children(sources.into_iter().enumerate().map(|(idx, src)| {
+                                let (peak_db, attached) = meters
+                                    .get(&src.id)
+                                    .copied()
+                                    .unwrap_or((-60.0, false));
+                                let norm = ((peak_db + 60.0) / 60.0).clamp(0.0, 1.0);
+                                let meter_color = if src.muted {
+                                    rgb(0x454840)
+                                } else if peak_db > -6.0 {
+                                    rgb(0xC94A4A)
+                                } else if peak_db > -18.0 {
+                                    rgb(0xC9A45C)
+                                } else {
+                                    rgb(0x6A8A4A)
+                                };
+
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .w(px(155.))
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .size(px(7.))
+                                                    .rounded_full()
+                                                    .bg(if src.muted {
+                                                        rgb(0x555850)
+                                                    } else if attached {
+                                                        rgb(0x78A852)
+                                                    } else {
+                                                        rgb(0xC9A45C)
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(if src.muted {
+                                                        rgb(0x74786E)
+                                                    } else {
+                                                        rgb(0xE5E5DF)
+                                                    })
+                                                    .truncate()
+                                                    .child(src.label.clone()),
+                                            ),
+                                    )
+                                    // Mute button
+                                    .child(
+                                        div()
+                                            .id(("mix-mute", idx))
+                                            .px_2()
+                                            .py(px(2.))
+                                            .rounded(px(4.))
+                                            .bg(if src.muted {
+                                                rgb(0x5A2A2A)
+                                            } else {
+                                                rgb(0x232620)
+                                            })
+                                            .cursor_pointer()
+                                            .text_xs()
+                                            .text_color(if src.muted {
+                                                rgb(0xF0A8A8)
+                                            } else {
+                                                rgb(0xC4C7BC)
+                                            })
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if let Some(s) = this.capture.config.audio_sources.get_mut(idx) {
+                                                    s.muted = !s.muted;
+                                                    this.capture.persist_config();
+                                                    cx.notify();
+                                                }
+                                            }))
+                                            .child(if src.muted { "Muted" } else { "Active" }),
+                                    )
+                                    // VU Meter Bar (-60 to 0 dB)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .h(px(10.))
+                                            .rounded(px(3.))
+                                            .bg(rgb(0x111210))
+                                            .border_1()
+                                            .border_color(rgb(0x282B24))
+                                            .overflow_hidden()
+                                            .child(
+                                                div()
+                                                    .h_full()
+                                                    .w(gpui::relative(norm))
+                                                    .bg(meter_color),
+                                            ),
+                                    )
+                                    // Gain -5 / +5 dB controls
+                                    .child(
+                                        div()
+                                            .id(("mix-dn", idx))
+                                            .px_1p5()
+                                            .py(px(1.))
+                                            .rounded(px(3.))
+                                            .bg(rgb(0x232620))
+                                            .cursor_pointer()
+                                            .text_xs()
+                                            .text_color(rgb(0xD6D7CF))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if let Some(s) = this.capture.config.audio_sources.get_mut(idx) {
+                                                    s.gain_db = (s.gain_db - 5.0).clamp(-60.0, 12.0);
+                                                    this.capture.persist_config();
+                                                    cx.notify();
+                                                }
+                                            }))
+                                            .child("-"),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(56.))
+                                            .text_right()
+                                            .text_xs()
+                                            .text_color(rgb(0xB8BCB0))
+                                            .child(format!("{:+.1} dB", src.gain_db)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(("mix-up", idx))
+                                            .px_1p5()
+                                            .py(px(1.))
+                                            .rounded(px(3.))
+                                            .bg(rgb(0x232620))
+                                            .cursor_pointer()
+                                            .text_xs()
+                                            .text_color(rgb(0xD6D7CF))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if let Some(s) = this.capture.config.audio_sources.get_mut(idx) {
+                                                    s.gain_db = (s.gain_db + 5.0).clamp(-60.0, 12.0);
+                                                    this.capture.persist_config();
+                                                    cx.notify();
+                                                }
+                                            }))
+                                            .child("+"),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_1p5()
+                                            .py(px(1.))
+                                            .rounded(px(3.))
+                                            .bg(rgb(0x1E201C))
+                                            .text_xs()
+                                            .text_color(rgb(0x83867C))
+                                            .child(format!("T{}", src.track_index)),
+                                    )
+                            })),
+                    ),
+            )
+    }
+
+    fn render_clips_workspace(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir_label = self.capture.config.output_dir.display().to_string();
+        let clips = self.saved_clips.clone();
+
+        div()
+            .flex_1()
+            .w_full()
+            .min_h_0()
+            .p_4()
+            .bg(rgb(0x111210))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xE5E5DF))
+                                    .child("Saved Clips Library"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x83867C))
+                                    .child(dir_label),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("btn-clips-folder")
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded(px(5.))
+                                    .bg(rgb(0x232620))
+                                    .border_1()
+                                    .border_color(rgb(0x363A30))
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(rgb(0xD6D7CF))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.prompt_choose_clips_dir(cx);
+                                    }))
+                                    .child("Change Folder"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-clips-refresh")
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded(px(5.))
+                                    .bg(rgb(0x5A6037))
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(rgb(0xF3F4EC))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_saved_clips();
+                                        cx.notify();
+                                    }))
+                                    .child("Refresh"),
+                            ),
+                    ),
+            )
+            .child(if clips.is_empty() {
+                div()
+                    .flex_1()
+                    .rounded(px(8.))
+                    .bg(rgb(0x171815))
+                    .border_1()
+                    .border_color(rgb(0x2A2D26))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(rgb(0x83867C))
+                    .child("No clips in this folder yet. Start Replay Buffer in Capture tab and press F9 to save a clip.")
+                    .into_any_element()
+            } else {
+                div()
+                    .flex_1()
+                    .rounded(px(8.))
+                    .bg(rgb(0x171815))
+                    .border_1()
+                    .border_color(rgb(0x2A2D26))
+                    .p_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .children(clips.into_iter().enumerate().map(|(idx, clip)| {
+                        let path_for_load = clip.path.clone();
+                        div()
+                            .id(("clip-row", idx))
+                            .w_full()
+                            .px_3()
+                            .py_2()
+                            .rounded(px(6.))
+                            .bg(rgb(0x1E201C))
+                            .border_1()
+                            .border_color(rgb(0x2C3028))
+                            .hover(|s| s.bg(rgb(0x262923)))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(0xE5E5DF))
+                                            .child(clip.file_name),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(0x83867C))
+                                            .child(format_bytes(clip.size_bytes)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id(("clip-open-btn", idx))
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded(px(5.))
+                                    .bg(rgb(0x5A6037))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(0x6B7243)))
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xF3F4EC))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.workspace_mode = WorkspaceMode::Edit;
+                                        this.load_video_path(path_for_load.clone(), cx);
+                                    }))
+                                    .child("Open in Editor"),
+                            )
+                    }))
+                    .into_any_element()
+            })
+    }
+
+    fn capture_setting_row(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        value: String,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(div().text_xs().text_color(rgb(0x9FA398)).child(label))
+            .child(
+                div()
+                    .id(id)
+                    .px_2()
+                    .py_1()
+                    .rounded(px(4.))
+                    .bg(rgb(0x232620))
+                    .border_1()
+                    .border_color(rgb(0x363A30))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x2F332B)))
+                    .text_xs()
+                    .text_color(rgb(0xE5E5DF))
+                    .on_click(on_click)
+                    .child(value),
+            )
+    }
+
+    fn capture_toggle_pill(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        active: bool,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
+        div()
+            .id(id)
+            .px_2p5()
+            .py_1()
+            .rounded(px(5.))
+            .bg(if active { rgb(0x3D4226) } else { rgb(0x1E201C) })
+            .border_1()
+            .border_color(if active { rgb(0x767E4A) } else { rgb(0x32362D) })
+            .cursor_pointer()
+            .hover(|s| s.bg(if active { rgb(0x4B522F) } else { rgb(0x282B25) }))
+            .text_xs()
+            .text_color(if active { rgb(0xF3F4EC) } else { rgb(0x9FA398) })
+            .on_click(on_click)
+            .child(if active {
+                format!("✓ {label}")
+            } else {
+                label.to_string()
+            })
+    }
+
+    fn add_app_chip(
+        &self,
+        id: &'static str,
+        chip_label: &'static str,
+        source_label: &'static str,
+        exe_name: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .id(id)
+            .px_2()
+            .py(px(2.))
+            .rounded(px(4.))
+            .bg(rgb(0x232620))
+            .border_1()
+            .border_color(rgb(0x34382F))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(0x2F332B)))
+            .text_xs()
+            .text_color(rgb(0xC4C7BC))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.capture
+                    .config
+                    .add_app_audio_source(source_label, exe_name);
+                this.capture.persist_config();
+                cx.notify();
+            }))
+            .child(chip_label)
+    }
+}
+
+fn display_hk(raw: &str) -> String {
+    if raw.trim().is_empty() {
+        "Unbound".into()
+    } else {
+        raw.to_string()
+    }
+}
+
 impl Render for SkiveEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
@@ -3348,17 +4692,25 @@ impl Render for SkiveEditor {
             .flex()
             .flex_col()
             .child(self.render_header(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .w_full()
-                    .min_h_0()
-                    .flex()
-                    .flex_row()
-                    .child(self.render_left_rail_and_drawer(cx))
-                    .child(self.render_preview_and_player(cx)),
-            )
-            .child(self.render_timeline_area(cx))
+            .when(self.workspace_mode == WorkspaceMode::Edit, |el| {
+                el.child(
+                    div()
+                        .flex_1()
+                        .w_full()
+                        .min_h_0()
+                        .flex()
+                        .flex_row()
+                        .child(self.render_left_rail_and_drawer(cx))
+                        .child(self.render_preview_and_player(cx)),
+                )
+                .child(self.render_timeline_area(cx))
+            })
+            .when(self.workspace_mode == WorkspaceMode::Capture, |el| {
+                el.child(self.render_capture_workspace(cx))
+            })
+            .when(self.workspace_mode == WorkspaceMode::Clips, |el| {
+                el.child(self.render_clips_workspace(cx))
+            })
     }
 }
 
