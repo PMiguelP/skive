@@ -635,7 +635,9 @@ impl TimelineState {
             .count();
         if remaining == 0 {
             // Keep at least 1 clip so timeline never goes empty; delete only last selected
-            let drop_id = *self.selected_ids.last().unwrap();
+            let Some(&drop_id) = self.selected_ids.last() else {
+                return false;
+            };
             self.push_undo();
             self.clips.retain(|c| c.id != drop_id);
         } else {

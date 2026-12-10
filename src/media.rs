@@ -252,13 +252,15 @@ pub fn extract_filmstrip_thumbs(
     out
 }
 
+type FrameRing = Arc<Mutex<VecDeque<(u64, Arc<RenderImage>)>>>;
+
 /// Continuous real-time video playback decoder streaming live BGRA `RenderImage` frames into GPUI at 30 FPS.
-/// Uses a strictly bounded 4-frame ring buffer with producer backpressure (zero memory growth on 2-hour videos)
+/// Uses a strictly bounded 2-frame ring buffer with producer backpressure (zero memory growth on 2-hour videos)
 /// and cleans up subprocesses deterministically on `Drop`.
 pub struct LiveVideoStream {
     stop_flag: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
-    frame_ring: Arc<Mutex<VecDeque<(u64, Arc<RenderImage>)>>>,
+    frame_ring: FrameRing,
     child: Arc<Mutex<Option<Child>>>,
 }
 
@@ -305,7 +307,7 @@ impl LiveVideoStream {
     }
 
     fn push_with_backpressure(
-        ring: &Arc<Mutex<VecDeque<(u64, Arc<RenderImage>)>>>,
+        ring: &FrameRing,
         stop: &Arc<AtomicBool>,
         gen_id: u64,
         frame: Arc<RenderImage>,
@@ -348,12 +350,24 @@ impl LiveVideoStream {
         if let Some(ffmpeg) = find_tool("ffmpeg") {
             let mut cmd = Command::new(ffmpeg);
             configure_no_window(&mut cmd);
-            let vf = format!(
-                "setpts=(PTS-STARTPTS)/{clamped_speed:.3},scale={out_w}:{out_h}:flags=fast_bilinear,fps=30"
-            );
+            let vf = if (clamped_speed - 1.0).abs() < 0.01 {
+                format!("scale={out_w}:{out_h}:flags=fast_bilinear,fps=30")
+            } else {
+                format!(
+                    "setpts=(PTS-STARTPTS)/{clamped_speed:.3},scale={out_w}:{out_h}:flags=fast_bilinear,fps=30"
+                )
+            };
             cmd.args([
                 "-loglevel",
                 "error",
+                "-fflags",
+                "nobuffer",
+                "-flags2",
+                "fast",
+                "-probesize",
+                "32768",
+                "-analyzeduration",
+                "100000",
                 "-hwaccel",
                 "auto",
                 "-threads",
@@ -365,6 +379,8 @@ impl LiveVideoStream {
             .arg(&path_owned)
             .args([
                 "-an",
+                "-sn",
+                "-dn",
                 "-vf",
                 &vf,
                 "-f",
@@ -545,7 +561,6 @@ while let sample = output.copyNextSampleBuffer() {
                             }
                         }
                     });
-                    return;
                 }
             }
         }
@@ -1129,7 +1144,7 @@ fn parse_video_trak_keyframes(
         let body = sp + hlen;
         let end = sp + sz;
         let body_len = end.saturating_sub(body);
-        if body_len <= MAX_ATOM_TABLE_BYTES && body_len >= 8 {
+        if (8..=MAX_ATOM_TABLE_BYTES).contains(&body_len) {
             match &btype {
                 b"stts" => {
                     let mut buf = vec![0u8; body_len as usize];
@@ -1308,14 +1323,12 @@ pub fn probe_mp4_detail_rust(path: &Path) -> Option<Mp4HeaderInfo> {
                                         }
                                     }
                                 }
-                                b"mdia" => {
-                                    if keyframes.is_empty() {
-                                        if let Some((fps, kfs)) =
-                                            parse_video_trak_keyframes(&mut f, t_body, t_end)
-                                        {
-                                            detected_fps = fps;
-                                            keyframes = kfs;
-                                        }
+                                b"mdia" if keyframes.is_empty() => {
+                                    if let Some((fps, kfs)) =
+                                        parse_video_trak_keyframes(&mut f, t_body, t_end)
+                                    {
+                                        detected_fps = fps;
+                                        keyframes = kfs;
                                     }
                                 }
                                 _ => {}
@@ -1498,11 +1511,24 @@ pub fn extract_frame_bytes(video_path: &Path, time_secs: f64) -> Result<(ImageFo
         let mut cmd = Command::new(ffmpeg);
         configure_no_window(&mut cmd);
         let out = cmd
-            .args(["-loglevel", "error", "-threads", "2", "-ss"])
+            .args([
+                "-loglevel",
+                "error",
+                "-probesize",
+                "32768",
+                "-analyzeduration",
+                "100000",
+                "-threads",
+                "2",
+                "-ss",
+            ])
             .arg(format!("{:.3}", time_secs.max(0.0)))
             .arg("-i")
             .arg(video_path)
             .args([
+                "-an",
+                "-sn",
+                "-dn",
                 "-frames:v",
                 "1",
                 "-vf",
@@ -2204,6 +2230,20 @@ fn finalize_atomic_output(tmp_path: &Path, final_path: &Path) -> Result<()> {
     })
 }
 
+fn find_or_bootstrap_ffmpeg() -> Option<PathBuf> {
+    if let Some(existing) = find_tool("ffmpeg") {
+        return Some(existing);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        ensure_ffmpeg_installed().ok()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
 /// clips together in exact timeline order (lossless stream-copy concat OR GPU H.264/HEVC transcode)!
 pub fn export_timeline_clips(
     source_path: &Path,
@@ -2231,17 +2271,7 @@ pub fn export_timeline_clips(
     let timer = Instant::now();
 
     // 1. Cross-platform FFmpeg Multi-Clip Concat (on Windows, auto-installs portable ffmpeg.exe once if missing!)
-    let ffmpeg_bin = find_tool("ffmpeg").or_else(|| {
-        #[cfg(target_os = "windows")]
-        {
-            ensure_ffmpeg_installed().ok()
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            None
-        }
-    });
-    if let Some(ffmpeg) = ffmpeg_bin {
+    if let Some(ffmpeg) = find_or_bootstrap_ffmpeg() {
         let work_dir = cache_dir().join(format!("concat_{}", std::process::id()));
         let _ = fs::remove_dir_all(&work_dir);
         fs::create_dir_all(&work_dir)?;
@@ -2400,7 +2430,7 @@ pub fn export_timeline_clips(
     // 2. macOS Pre-Compiled Native AVFoundation Exporter (~100ms, zero JIT compile delay!)
     #[cfg(target_os = "macos")]
     {
-        return run_macos_native_export(source_path, output_path, segments, preset, muted, timer);
+        run_macos_native_export(source_path, output_path, segments, preset, muted, timer)
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -2448,17 +2478,7 @@ pub fn export_trim(
         }
     }
 
-    let ffmpeg_bin = find_tool("ffmpeg").or_else(|| {
-        #[cfg(target_os = "windows")]
-        {
-            ensure_ffmpeg_installed().ok()
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            None
-        }
-    });
-    if let Some(ffmpeg) = ffmpeg_bin {
+    if let Some(ffmpeg) = find_or_bootstrap_ffmpeg() {
         let tmp_out = atomic_temp_path(output_path);
         let _ = fs::remove_file(&tmp_out);
         let mut cmd = Command::new(&ffmpeg);
@@ -2547,14 +2567,14 @@ pub fn export_trim(
 
     #[cfg(target_os = "macos")]
     {
-        return run_macos_native_export(
+        run_macos_native_export(
             source_path,
             output_path,
             &[(start, start + duration)],
             preset,
             muted,
             timer,
-        );
+        )
     }
 
     #[cfg(not(target_os = "macos"))]

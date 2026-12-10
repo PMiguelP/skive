@@ -263,7 +263,7 @@ pub fn download_and_apply_update(update: &AvailableUpdate) -> Result<ApplyOutcom
         configure_no_window(&mut updater_cmd);
         updater_cmd.args(["/C", &bat_path.to_string_lossy()]).spawn()?;
 
-        return Ok(ApplyOutcome::Relaunching);
+        Ok(ApplyOutcome::Relaunching)
     }
 
     #[cfg(target_os = "macos")]
@@ -302,7 +302,7 @@ pub fn download_and_apply_update(update: &AvailableUpdate) -> Result<ApplyOutcom
         let _ = fs::remove_dir_all(&extract_dir);
 
         Command::new(&current_exe).spawn()?;
-        return Ok(ApplyOutcome::Relaunching);
+        Ok(ApplyOutcome::Relaunching)
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]

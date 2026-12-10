@@ -165,9 +165,7 @@ pub fn extract_real_waveform_peaks(path: &Path, num_bars: usize) -> Result<Arc<[
     // Normalize RMS energy cleanly into [0.06, 0.98] while keeping true silence flat & low
     let global_max = buckets.iter().copied().fold(0.0_f32, f32::max);
     if global_max <= 1e-5 {
-        for v in &mut buckets {
-            *v = 0.06;
-        }
+        buckets.fill(0.06);
     } else {
         for v in &mut buckets {
             let norm = (*v / global_max).clamp(0.0, 1.0);
@@ -223,9 +221,7 @@ impl NativeAudioEngine {
 
     /// Exact hardware audio elapsed media seconds since `start()` (scaled by playback speed).
     pub fn elapsed_secs(&self) -> Option<f64> {
-        if self.stream.is_none() {
-            return None;
-        }
+        self.stream.as_ref()?;
         let sr = self.output_sample_rate.load(Ordering::Relaxed).max(1) as f64;
         let played = self.frames_played.load(Ordering::Relaxed) as f64;
         let speed = f64::from_bits(self.speed_bits.load(Ordering::Relaxed));
