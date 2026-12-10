@@ -3,38 +3,33 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SKIVE — Instant Lossless 120Hz Video Editor. 100% Safe Rust + GPUI.</title>
+  <title>SKIVE — Native 120Hz Video Editor in Rust + GPUI</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='120' height='120' viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Crect x='4' y='4' width='112' height='112' rx='20' fill='%23000000' stroke='%2326262A' stroke-width='4'/%3E%3Cpolygon points='24,30 78,30 34,74 24,74' fill='%23FFFFFF'/%3E%3Cpolygon points='86,46 96,46 96,90 42,90' fill='%2371717A'/%3E%3Cline x1='20' y1='98' x2='100' y2='18' stroke='%23FF3B30' stroke-width='9' stroke-linecap='round'/%3E%3C/svg%3E" />
   <style>
     :root {
-      --bg: #000000;
-      --surface: #0a0a0b;
-      --surface-2: #121214;
-      --surface-3: #18181b;
-      --border: #1c1c1f;
-      --border-hi: #2e2e33;
-      --text: #ffffff;
+      --bg: #080809;
+      --surface: #0e0e10;
+      --surface-2: #151518;
+      --border: #1f1f23;
+      --border-hi: #2e2e34;
+      --text: #f4f4f5;
       --muted: #a1a1aa;
       --dim: #71717a;
-      --signal: #ff3b30;
-      --signal-glow: rgba(255, 59, 48, 0.22);
-      --nav-bg: rgba(0, 0, 0, 0.82);
       --cta-bg: #ffffff;
       --cta-hover: #e4e4e7;
-      --cta-text: #000000;
+      --cta-text: #09090b;
+      --signal: #ff3b30;
     }
 
     [data-theme="light"] {
-      --bg: #f4f4f5;
+      --bg: #fafafa;
       --surface: #ffffff;
-      --surface-2: #ececef;
-      --surface-3: #e4e4e7;
+      --surface-2: #f1f1f3;
       --border: #e4e4e7;
       --border-hi: #d4d4d8;
       --text: #09090b;
       --muted: #52525b;
       --dim: #71717a;
-      --nav-bg: rgba(255, 255, 255, 0.86);
       --cta-bg: #09090b;
       --cta-hover: #27272a;
       --cta-text: #ffffff;
@@ -43,985 +38,530 @@
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
-      background:
-        radial-gradient(ellipse 80% 50% at 50% -10%, rgba(255, 255, 255, 0.075), transparent 60%),
-        radial-gradient(ellipse 45% 30% at 50% 24%, rgba(255, 59, 48, 0.08), transparent 65%),
-        var(--bg);
+      background: var(--bg);
       color: var(--text);
-      font-family: "Helvetica Neue", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      line-height: 1.5;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.55;
       -webkit-font-smoothing: antialiased;
-      overflow-x: hidden;
-      transition: background-color 0.16s ease, color 0.16s ease;
-    }
-    [data-theme="light"] body {
-      background:
-        radial-gradient(ellipse 80% 40% at 50% -10%, rgba(255, 59, 48, 0.06), transparent 60%),
-        var(--bg);
+      transition: background-color 0.14s ease, color 0.14s ease;
     }
 
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
     a { color: inherit; text-decoration: none; }
-    .wrap { max-width: 1200px; margin: 0 auto; padding: 0 28px; }
 
-    /* Top Bar */
-    nav {
-      position: sticky;
-      top: 0;
-      z-index: 50;
-      background: var(--nav-bg);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      border-bottom: 1px solid var(--border);
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 0 24px;
     }
-    .nav-inner {
-      height: 64px;
+
+    /* Minimal Top Bar (delta.dev / Zed restraint) */
+    header {
+      height: 60px;
       display: flex;
       align-items: center;
       justify-content: space-between;
+      border-bottom: 1px solid var(--border);
     }
     .brand {
       display: flex;
       align-items: center;
-      gap: 11px;
-      font-weight: 800;
-      letter-spacing: 0.14em;
-      font-size: 0.94rem;
-    }
-    .ver-tag {
-      font-size: 0.68rem;
-      padding: 2px 8px;
-      border-radius: 3px;
-      border: 1px solid var(--border-hi);
-      background: rgba(255, 255, 255, 0.04);
-      color: var(--muted);
+      gap: 10px;
       font-weight: 700;
+      font-size: 0.92rem;
       letter-spacing: 0.06em;
     }
-    .nav-meta {
+    .ver {
+      font-size: 0.72rem;
+      color: var(--dim);
+      font-weight: 500;
+    }
+    .nav-links {
       display: flex;
       align-items: center;
-      gap: 26px;
-      font-size: 0.78rem;
-      text-transform: uppercase;
-      letter-spacing: 0.1em;
+      gap: 20px;
+      font-size: 0.84rem;
       color: var(--muted);
     }
-    .nav-meta a:hover { color: var(--text); }
+    .nav-links a:hover { color: var(--text); }
+    .theme-btn {
+      background: transparent;
+      border: 1px solid var(--border-hi);
+      color: var(--muted);
+      border-radius: 5px;
+      padding: 4px 10px;
+      font-size: 0.76rem;
+      cursor: pointer;
+    }
+    .theme-btn:hover { color: var(--text); border-color: var(--text); }
 
+    /* Hero — Quiet, Sharp, Typographic */
+    .hero {
+      padding: 72px 0 44px;
+      max-width: 660px;
+    }
+    .kicker {
+      font-size: 0.75rem;
+      color: var(--dim);
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--signal);
+      display: inline-block;
+    }
+    h1 {
+      font-size: clamp(2.1rem, 4.6vw, 3.25rem);
+      font-weight: 700;
+      letter-spacing: -0.035em;
+      line-height: 1.08;
+      margin-bottom: 16px;
+    }
+    .sub {
+      color: var(--muted);
+      font-size: 1.04rem;
+      margin-bottom: 28px;
+    }
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 9px;
-      padding: 13px 24px;
-      border-radius: 4px;
-      font-weight: 700;
-      font-size: 0.82rem;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
+      padding: 10px 18px;
+      border-radius: 6px;
+      font-size: 0.86rem;
+      font-weight: 600;
       cursor: pointer;
       border: 1px solid transparent;
-      transition: transform 0.12s ease, background 0.14s ease, border-color 0.14s ease, box-shadow 0.18s ease;
+      transition: background 0.12s ease, border-color 0.12s ease;
     }
-    .btn:active { transform: translateY(1px); }
-    .btn-white {
+    .btn-primary {
       background: var(--cta-bg);
       color: var(--cta-text);
-      box-shadow: 0 0 28px rgba(0, 0, 0, 0.14);
     }
-    .btn-white:hover {
-      background: var(--cta-hover);
-    }
-    .btn-ghost {
-      background: transparent;
+    .btn-primary:hover { background: var(--cta-hover); }
+    .btn-secondary {
+      background: var(--surface);
       color: var(--text);
       border-color: var(--border-hi);
     }
-    .btn-ghost:hover {
-      border-color: var(--text);
-    }
-    .btn-sm { padding: 8px 16px; font-size: 0.74rem; }
-
-    /* Hero */
-    .hero {
-      padding: 78px 0 64px;
-      border-bottom: 1px solid var(--border);
-    }
-    .hero-top {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 28px;
-      font-size: 0.72rem;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
+    .btn-secondary:hover { border-color: var(--text); }
+    .cmd-hint {
+      font-size: 0.78rem;
       color: var(--dim);
-      flex-wrap: wrap;
-      gap: 12px;
-    }
-    .live-dot {
-      display: inline-block;
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--signal);
-      box-shadow: 0 0 12px var(--signal);
-      margin-right: 8px;
-      vertical-align: middle;
-      animation: pulse 2s infinite;
-    }
-    @keyframes pulse {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.55; transform: scale(0.85); }
-    }
-    h1 {
-      font-size: clamp(2.8rem, 6.8vw, 5.5rem);
-      font-weight: 800;
-      letter-spacing: -0.045em;
-      line-height: 0.95;
-      max-width: 1020px;
-      margin-bottom: 24px;
-    }
-    h1 .dim-line {
-      background: linear-gradient(180deg, #a1a1aa 0%, #52525b 100%);
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
-    }
-    .hero-grid {
-      display: grid;
-      grid-template-columns: 1.25fr 1fr;
-      gap: 36px;
-      align-items: end;
-      margin-top: 20px;
-    }
-    .hero-desc {
-      color: var(--muted);
-      font-size: 1.05rem;
-      max-width: 570px;
-    }
-    .hero-actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: 12px;
-      flex-wrap: wrap;
+      margin-left: 6px;
     }
 
-    /* Live Interactive GPUI App Window Mockup */
-    .app-shell-wrap {
-      margin-top: 52px;
-      position: relative;
-    }
-    .app-shell-wrap::before {
-      content: "";
-      position: absolute;
-      inset: -1px;
-      border-radius: 11px;
-      padding: 1px;
-      background: linear-gradient(180deg, rgba(255,255,255,0.22) 0%, rgba(255,59,48,0.28) 45%, rgba(255,255,255,0.05) 100%);
-      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-      -webkit-mask-composite: xor;
-      mask-composite: exclude;
-      pointer-events: none;
-    }
-    .app-window {
-      background: #000000;
-      border-radius: 10px;
+    /* Clean 1:1 GPUI Studio Preview */
+    .studio {
+      border: 1px solid var(--border-hi);
+      border-radius: 8px;
       overflow: hidden;
-      box-shadow:
-        0 32px 90px rgba(0, 0, 0, 0.9),
-        0 0 80px rgba(255, 59, 48, 0.08);
+      background: #000000;
+      color: #ffffff;
     }
-
-    /* App Header Bar (1:1 SKIVE GPUI) */
-    .app-header {
-      height: 46px;
-      padding: 0 14px;
+    .studio-top {
+      height: 40px;
+      padding: 0 12px;
       background: #0a0a0b;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid #1c1c1f;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      font-size: 0.72rem;
     }
-    .app-h-left, .app-h-right {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    .win-dots { display: flex; gap: 6px; margin-right: 6px; }
-    .win-dots i { width: 9px; height: 9px; border-radius: 50%; background: #27272a; display: block; }
-    .win-dots i:first-child { background: #ff3b30; }
-    .file-pill {
-      padding: 3px 9px;
-      border-radius: 3px;
-      background: #121214;
-      border: 1px solid #27272a;
-      font-size: 0.7rem;
-      color: #d4d4d8;
-    }
-    .preset-group {
-      display: flex;
-      background: #000000;
-      border: 1px solid #27272a;
-      border-radius: 4px;
-      padding: 2px;
-      gap: 2px;
-    }
-    .preset-btn {
-      padding: 4px 9px;
-      font-size: 0.68rem;
-      border-radius: 3px;
-      border: none;
-      background: transparent;
-      color: #71717a;
-      cursor: pointer;
-      font-weight: 600;
-      letter-spacing: 0.04em;
-    }
-    .preset-btn.active { background: #1c1c1f; color: #ffffff; }
-    .save-cta {
-      padding: 6px 13px;
+    .s-left, .s-right { display: flex; align-items: center; gap: 10px; }
+    .dots { display: flex; gap: 5px; }
+    .dots i { width: 8px; height: 8px; border-radius: 50%; background: #27272a; display: block; }
+    .dots i:first-child { background: var(--signal); }
+    .s-save {
+      padding: 4px 11px;
       border-radius: 4px;
       border: none;
       background: #ffffff;
       color: #000000;
-      font-size: 0.72rem;
-      font-weight: 800;
-      letter-spacing: 0.04em;
-      cursor: pointer;
-      transition: background 0.12s ease;
-    }
-    .save-cta:hover { background: #e4e4e7; }
-
-    /* App Main Workspace: Left Rail + Stage */
-    .app-body {
-      display: grid;
-      grid-template-columns: 48px 1fr;
-      background: #000000;
-    }
-    .app-rail {
-      background: #0a0a0b;
-      border-right: 1px solid var(--border);
-      padding: 10px 0;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 8px;
-    }
-    .rail-btn {
-      width: 32px;
-      height: 32px;
-      border-radius: 4px;
-      border: 1px solid transparent;
-      background: transparent;
-      color: #71717a;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      font-size: 0.72rem;
+      font-size: 0.7rem;
       font-weight: 700;
+      cursor: pointer;
     }
-    .rail-btn:hover, .rail-btn.active {
-      background: #141417;
-      border-color: #27272a;
-      color: #ffffff;
-    }
+    .s-save:hover { background: #e4e4e7; }
 
-    /* Video Preview Stage */
-    .stage-col {
-      display: flex;
-      flex-direction: column;
-    }
-    .viewport-wrap {
-      padding: 16px 20px 12px;
+    .stage {
+      padding: 14px 16px 10px;
       background: #040405;
       display: flex;
-      flex-direction: column;
-      align-items: center;
+      justify-content: center;
     }
-    .canvas-box {
+    .canvas-wrap {
       position: relative;
       width: 100%;
-      max-width: 820px;
+      max-width: 780px;
       aspect-ratio: 16 / 9;
-      max-height: 360px;
+      max-height: 330px;
       background: #000000;
-      border: 1px solid #27272a;
-      border-radius: 5px;
+      border: 1px solid #222226;
+      border-radius: 4px;
       overflow: hidden;
     }
-    .canvas-box.playing { border-color: #52525b; }
-    #skive-canvas {
-      width: 100%;
-      height: 100%;
-      display: block;
-    }
-    .osd-top {
+    #skive-canvas { width: 100%; height: 100%; display: block; }
+    .osd {
       position: absolute;
       top: 10px;
       left: 12px;
       right: 12px;
       display: flex;
       justify-content: space-between;
-      align-items: center;
+      font-size: 0.68rem;
+      color: #a1a1aa;
       pointer-events: none;
     }
-    .osd-badge {
-      padding: 3px 8px;
-      border-radius: 3px;
-      background: rgba(0, 0, 0, 0.72);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      font-size: 0.68rem;
-      color: #e4e4e7;
-      letter-spacing: 0.06em;
-    }
-    .osd-toast {
+    .toast {
       position: absolute;
-      bottom: 12px;
-      right: 12px;
-      padding: 7px 12px;
+      bottom: 10px;
+      right: 10px;
+      padding: 6px 10px;
       border-radius: 4px;
-      background: rgba(10, 10, 11, 0.92);
+      background: rgba(10, 10, 11, 0.94);
       border: 1px solid #ffffff;
       color: #ffffff;
-      font-size: 0.72rem;
+      font-size: 0.7rem;
       opacity: 0;
-      transform: translateY(6px);
-      transition: opacity 0.2s ease, transform 0.2s ease;
+      transform: translateY(4px);
+      transition: opacity 0.16s ease, transform 0.16s ease;
       pointer-events: none;
     }
-    .osd-toast.show { opacity: 1; transform: translateY(0); }
+    .toast.show { opacity: 1; transform: translateY(0); }
 
-    /* Transport Bar */
-    .transport-bar {
-      padding: 10px 20px;
+    .transport {
+      padding: 8px 14px;
       background: #0a0a0b;
-      border-top: 1px solid var(--border);
-      border-bottom: 1px solid var(--border);
+      border-top: 1px solid #1c1c1f;
+      border-bottom: 1px solid #1c1c1f;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 8px;
       flex-wrap: wrap;
+      font-size: 0.72rem;
     }
-    .t-group { display: flex; align-items: center; gap: 6px; }
+    .t-row { display: flex; align-items: center; gap: 6px; }
     .t-btn {
-      height: 28px;
+      height: 26px;
       padding: 0 9px;
       border-radius: 4px;
       border: 1px solid #27272a;
       background: #121214;
       color: #d4d4d8;
-      font-size: 0.7rem;
-      font-weight: 600;
+      font-size: 0.68rem;
       cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 5px;
     }
-    .t-btn:hover { background: #1c1c1f; color: #ffffff; border-color: #3f3f46; }
-    .t-btn.play-main {
-      width: 42px;
-      background: #ffffff;
-      color: #000000;
-      border-color: #ffffff;
-      font-weight: 800;
-    }
-    .t-btn.play-main:hover { background: #e4e4e7; }
-    .t-btn.active {
-      background: rgba(255, 255, 255, 0.12);
-      border-color: #ffffff;
-      color: #ffffff;
-    }
-    .tc-readout {
-      font-size: 0.78rem;
-      color: #ffffff;
-      letter-spacing: 0.04em;
-    }
-    .tc-readout span { color: #71717a; }
+    .t-btn:hover { background: #1c1c1f; color: #ffffff; }
+    .t-btn.play { width: 38px; background: #ffffff; color: #000000; border-color: #ffffff; font-weight: 700; }
+    .t-btn.active { border-color: #ffffff; color: #ffffff; }
 
-    /* Authentic Multi-Clip Filmstrip + High-Res RMS Timeline */
-    .timeline-area {
+    .timeline {
+      padding: 10px 14px 14px;
       background: #080809;
-      padding: 10px 18px 16px;
       user-select: none;
     }
-    .tl-toolbar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 8px;
-      font-size: 0.68rem;
-      color: var(--dim);
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-    }
-    .tl-surface {
+    .tl-box {
       position: relative;
       background: #000000;
-      border: 1px solid #27272a;
-      border-radius: 5px;
+      border: 1px solid #222226;
+      border-radius: 4px;
       overflow: hidden;
       cursor: ew-resize;
     }
     .tl-ruler {
-      height: 24px;
+      height: 22px;
       background: #0a0a0b;
       border-bottom: 1px solid #1c1c1f;
-      position: relative;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 0 10px;
-      font-size: 0.64rem;
+      padding: 0 8px;
+      font-size: 0.62rem;
       color: #71717a;
+      position: relative;
     }
-    .kf-diamond {
+    .kf {
       position: absolute;
-      bottom: 3px;
-      width: 5px;
-      height: 5px;
-      background: #ff3b30;
+      bottom: 2px;
+      width: 4px;
+      height: 4px;
+      background: var(--signal);
       transform: rotate(45deg);
       opacity: 0.75;
     }
-    .tl-clips-row {
-      position: relative;
-      height: 92px;
-      padding: 8px 6px;
+    .tl-clips {
+      height: 76px;
+      padding: 6px;
       display: flex;
       gap: 4px;
     }
-    .tl-clip {
-      position: relative;
+    .clip {
       height: 100%;
-      background: linear-gradient(180deg, #161619 0%, #101012 100%);
-      border: 1px solid #2e2e33;
-      border-radius: 4px;
+      background: #121214;
+      border: 1px solid #27272a;
+      border-radius: 3px;
       overflow: hidden;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
     }
-    .tl-clip.selected {
-      border-color: #ffffff;
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
-    }
-    .clip-head {
-      padding: 3px 7px;
-      font-size: 0.63rem;
-      color: #d4d4d8;
-      background: rgba(255, 255, 255, 0.04);
-      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    .clip.selected { border-color: #ffffff; }
+    .clip-lbl {
+      padding: 2px 6px;
+      font-size: 0.6rem;
+      color: #a1a1aa;
+      border-bottom: 1px solid #1c1c1f;
       display: flex;
       justify-content: space-between;
       white-space: nowrap;
       overflow: hidden;
     }
-    .clip-wave {
+    .wave {
       flex: 1;
       display: flex;
       align-items: flex-end;
       gap: 1.5px;
-      padding: 6px 5px 5px;
+      padding: 4px;
     }
-    .clip-wave i {
+    .wave i {
       flex: 1;
-      display: block;
-      background: linear-gradient(180deg, #e4e4e7 0%, #52525b 100%);
+      background: #71717a;
       border-radius: 1px;
-      min-height: 3px;
+      min-height: 2px;
     }
-    .ab-overlay {
+    .ab {
       position: absolute;
-      top: 24px;
+      top: 22px;
       bottom: 0;
       left: 16%;
       width: 62%;
-      background: rgba(255, 255, 255, 0.06);
-      border-left: 2px solid #ffffff;
-      border-right: 2px solid #ffffff;
+      background: rgba(255, 255, 255, 0.05);
+      border-left: 1.5px solid #ffffff;
+      border-right: 1.5px solid #ffffff;
       pointer-events: none;
-      transition: opacity 0.15s ease;
     }
-    .playhead-line {
+    .playhead {
       position: absolute;
       top: 0;
       bottom: 0;
       width: 2px;
-      background: #ff3b30;
-      box-shadow: 0 0 14px rgba(255, 59, 48, 0.85);
+      background: var(--signal);
       pointer-events: none;
-      z-index: 10;
+      z-index: 5;
     }
-    .playhead-cap {
+    .playhead::before {
+      content: "";
       position: absolute;
       top: 0;
-      left: -5px;
-      width: 12px;
-      height: 10px;
-      background: #ff3b30;
-      border: 1px solid #ff6961;
-      border-radius: 2px;
+      left: -4px;
+      width: 10px;
+      height: 8px;
+      background: var(--signal);
+      border-radius: 1px;
     }
 
-    /* Big Impact Metrics Strip */
-    .metrics-strip {
+    /* Compact Rust Engineering Specs (Zero Fluff) */
+    .specs {
+      margin-top: 56px;
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(2, 1fr);
+      border-top: 1px solid var(--border);
+    }
+    .spec {
+      padding: 24px 20px 24px 0;
       border-bottom: 1px solid var(--border);
     }
-    .metric-cell {
-      padding: 36px 24px;
-      border-right: 1px solid var(--border);
-    }
-    .metric-cell:last-child { border-right: none; }
-    .metric-val {
-      font-size: clamp(1.9rem, 3.2vw, 2.7rem);
-      font-weight: 800;
-      letter-spacing: -0.04em;
-      color: var(--text);
-      line-height: 1.05;
+    .spec:nth-child(even) { padding-left: 24px; padding-right: 0; border-left: 1px solid var(--border); }
+    .spec-k {
+      font-size: 0.72rem;
+      color: var(--dim);
       margin-bottom: 6px;
     }
-    .metric-val .accent { color: var(--signal); }
-    .metric-lbl {
-      font-size: 0.72rem;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--dim);
+    .spec h2 {
+      font-size: 1rem;
+      font-weight: 600;
+      margin-bottom: 6px;
     }
-
-    /* Sections */
-    .sec { padding: 84px 0; border-bottom: 1px solid var(--border); }
-    .sec-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-end;
-      gap: 24px;
-      margin-bottom: 44px;
-      flex-wrap: wrap;
+    .spec p {
+      font-size: 0.88rem;
+      color: var(--muted);
     }
-    .sec-kicker {
-      font-size: 0.72rem;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      color: var(--dim);
-      margin-bottom: 10px;
-    }
-    h2 {
-      font-size: clamp(1.9rem, 3.6vw, 2.9rem);
-      font-weight: 800;
-      letter-spacing: -0.035em;
-      line-height: 1.05;
-    }
-    .grid-3 {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-      border-top: 1px solid var(--border);
-      border-left: 1px solid var(--border);
-    }
-    .cell {
-      padding: 30px;
-      border-right: 1px solid var(--border);
-      border-bottom: 1px solid var(--border);
-      background: var(--surface);
-      transition: background 0.16s ease;
-    }
-    .cell:hover { background: var(--surface-2); }
-    .cell-num {
-      font-size: 0.72rem;
-      color: var(--dim);
-      letter-spacing: 0.1em;
-      margin-bottom: 14px;
-    }
-    .cell h3 { font-size: 1.1rem; margin-bottom: 10px; font-weight: 700; }
-    .cell p { color: var(--muted); font-size: 0.9rem; }
     code {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-size: 0.84em;
-      color: var(--text);
       background: var(--surface-2);
       padding: 1px 5px;
-      border-radius: 2px;
-      border: 1px solid var(--border);
-    }
-
-    /* Benchmark Table */
-    .table-box {
-      border: 1px solid var(--border-hi);
-      border-radius: 5px;
-      overflow-x: auto;
-      background: var(--surface);
-    }
-    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.88rem; }
-    th, td { padding: 16px 20px; border-bottom: 1px solid var(--border); }
-    th {
-      font-size: 0.7rem;
-      text-transform: uppercase;
-      letter-spacing: 0.1em;
-      color: var(--dim);
-      background: var(--surface-2);
-    }
-    tr:last-child td { border-bottom: none; }
-    .win { color: var(--text); font-weight: 700; }
-    .lose { color: #71717a; }
-
-    /* Modal */
-    .modal-backdrop {
-      position: fixed;
-      inset: 0;
-      background: rgba(0, 0, 0, 0.84);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      z-index: 100;
-      padding: 20px;
-    }
-    .modal-backdrop.open { display: flex; }
-    .modal {
-      width: 100%;
-      max-width: 480px;
-      background: var(--surface);
-      border: 1px solid var(--border-hi);
-      border-radius: 6px;
-      padding: 26px;
-    }
-    .code-box {
-      margin: 14px 0;
-      padding: 12px 14px;
-      background: #000000;
-      border: 1px solid var(--border-hi);
       border-radius: 3px;
-      font-size: 0.78rem;
-      color: #ffffff;
-      overflow-x: auto;
+      color: var(--text);
     }
 
     footer {
-      padding: 40px 0;
-      border-top: 1px solid var(--border);
+      padding: 36px 0 48px;
       display: flex;
       justify-content: space-between;
       align-items: center;
+      font-size: 0.78rem;
       color: var(--dim);
-      font-size: 0.76rem;
       flex-wrap: wrap;
-      gap: 14px;
+      gap: 12px;
     }
-    footer a:hover { color: #ffffff; }
+    footer a:hover { color: var(--text); }
 
-    @media (max-width: 860px) {
-      .hero-grid { grid-template-columns: 1fr; }
-      .hero-actions { justify-content: flex-start; }
-      .metrics-strip { grid-template-columns: repeat(2, 1fr); }
-      .metric-cell { border-bottom: 1px solid var(--border); }
-      .app-body { grid-template-columns: 1fr; }
-      .app-rail { display: none; }
-      .preset-group { display: none; }
+    @media (max-width: 720px) {
+      .specs { grid-template-columns: 1fr; }
+      .spec:nth-child(even) { padding-left: 0; border-left: none; }
+      .cmd-hint { display: none; }
     }
   </style>
 </head>
 <body>
-  <nav>
-    <div class="wrap nav-inner">
+  <div class="wrap">
+    <header>
       <a href="#" class="brand">
-        <svg width="28" height="28" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <svg width="24" height="24" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
           <rect x="4" y="4" width="112" height="112" rx="20" fill="#000000" stroke="#26262A" stroke-width="3"/>
           <polygon points="24,30 78,30 34,74 24,74" fill="#FFFFFF"/>
           <polygon points="86,46 96,46 96,90 42,90" fill="#71717A"/>
           <line x1="20" y1="98" x2="100" y2="18" stroke="#FF3B30" stroke-width="8" stroke-linecap="round"/>
         </svg>
         SKIVE
-        <span id="nav-version" class="ver-tag mono">v0.2.9</span>
+        <span id="nav-version" class="ver mono">v0.2.9</span>
       </a>
-      <div class="nav-meta">
-        <a href="#architecture">Engine</a>
-        <a href="#benchmarks">Benchmarks</a>
-        <a href="#security">Security</a>
-        <button class="btn btn-ghost btn-sm" id="theme-toggle" onclick="toggleSiteTheme()">Light</button>
-        <button class="btn btn-white btn-sm" onclick="startDownload('windows')">Download</button>
-      </div>
-    </div>
-  </nav>
+      <nav class="nav-links">
+        <a href="https://github.com/PMiguelP/skive" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/PMiguelP/skive/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
+        <button class="theme-btn" id="theme-toggle" onclick="toggleSiteTheme()">Light</button>
+      </nav>
+    </header>
 
-  <main class="wrap">
-    <section class="hero">
-      <div class="hero-top mono">
-        <span><span class="live-dot"></span>100% SAFE RUST + GPUI &mdash; DIRECTX 11 &amp; METAL</span>
-        <span>ZERO RE-ENCODE &middot; 20 MIB VRAM CAP &middot; RELEASE <strong id="site-version" style="color:#ffffff;">v0.2.9</strong></span>
-      </div>
-      <h1>CUT AT 120HZ.<br/><span class="dim-line">INSTANT LOSSLESS.<br/>ZERO BLOAT.</span></h1>
-      <div class="hero-grid">
-        <p class="hero-desc">
-          Avidemux-grade zero-copy stream cutting fused with a 120Hz filmstrip timeline, pure-Rust MP4 keyframe indexing, and GPU hardware export (NVENC / AMF / QSV / VideoToolbox). Try the live timeline below.
-        </p>
-        <div class="hero-actions">
-          <button class="btn btn-white" onclick="startDownload('windows')">Download Windows .exe</button>
-          <button class="btn btn-ghost" onclick="startDownload('macos')">macOS (.zip)</button>
+    <main>
+      <section class="hero">
+        <div class="kicker mono">
+          <span class="dot"></span>
+          100% Safe Rust &middot; GPUI &middot; <strong id="site-version" style="color:var(--text);">v0.2.9</strong>
         </div>
-      </div>
+        <h1>Video cutting at 120Hz.</h1>
+        <p class="sub">
+          Zero-copy lossless trimming, a 20&nbsp;MiB GPU frame cache, and hardware export—built natively in Rust with GPUI. No Electron, no accounts, no telemetry.
+        </p>
+        <div class="actions">
+          <button class="btn btn-primary" onclick="startDownload('windows')">Download for Windows</button>
+          <button class="btn btn-secondary" onclick="startDownload('macos')">macOS (.zip)</button>
+          <span class="cmd-hint mono">or <code>cargo run --release</code></span>
+        </div>
+      </section>
 
-      <!-- 1:1 Interactive SKIVE GPUI Studio Window -->
-      <div class="app-shell-wrap">
-        <div class="app-window">
-          <div class="app-header mono">
-            <div class="app-h-left">
-              <div class="win-dots"><i></i><i></i><i></i></div>
-              <span style="font-weight:800;letter-spacing:0.1em;font-size:0.75rem;">SKIVE</span>
-              <span class="file-pill">gameplay_4k60_raw.mp4 &middot; 3840&times;2160</span>
-            </div>
-            <div class="app-h-right">
-              <div class="preset-group">
-                <button class="preset-btn active" onclick="setPreset(this, 'Lossless Copy (-c copy)', '0.28s')">LOSSLESS</button>
-                <button class="preset-btn" onclick="setPreset(this, 'GPU H.264 (NVENC / VideoToolbox)', '6.4s')">GPU MP4</button>
-                <button class="preset-btn" onclick="setPreset(this, 'Studio HEVC 4K GPU', '9.1s')">HEVC</button>
-              </div>
-              <button class="save-cta" onclick="simulateSave()">Save Video</button>
-            </div>
+      <section class="studio" aria-label="Interactive SKIVE preview">
+        <div class="studio-top mono">
+          <div class="s-left">
+            <div class="dots"><i></i><i></i><i></i></div>
+            <span style="color:#a1a1aa;">clip_4k60.mp4 &middot; 3840&times;2160</span>
           </div>
-
-          <div class="app-body">
-            <div class="app-rail mono">
-              <button class="rail-btn active" title="Media">M</button>
-              <button class="rail-btn" title="Sections">L</button>
-              <button class="rail-btn" title="Split at Playhead (S)" onclick="splitAtPlayhead()">S</button>
-              <button class="rail-btn" title="Reset Clips" onclick="resetDemoClips()">&#8634;</button>
-            </div>
-
-            <div class="stage-col">
-              <div class="viewport-wrap">
-                <div class="canvas-box" id="canvas-box">
-                  <canvas id="skive-canvas" width="960" height="540"></canvas>
-                  <div class="osd-top mono">
-                    <span class="osd-badge" id="osd-tc">00:12:00 / 00:45:00</span>
-                    <span class="osd-badge" id="osd-kf">I-FRAME &middot; 120 HZ GPU</span>
-                  </div>
-                  <div class="osd-toast mono" id="osd-toast">Saved in 0.28s &mdash; Zero-Copy Stream Engine</div>
-                </div>
-              </div>
-
-              <div class="transport-bar mono">
-                <div class="t-group">
-                  <button class="t-btn" onclick="skipSim(-5)">-5s</button>
-                  <button class="t-btn play-main" id="sim-play" onclick="toggleSimPlay()">&#9654;</button>
-                  <button class="t-btn" onclick="skipSim(5)">+5s</button>
-                  <button class="t-btn" onclick="cycleSimSpeed()" id="sim-speed">1.0x</button>
-                </div>
-                <div class="tc-readout" id="sim-clock">00:12:00 <span>/ 00:45:00</span></div>
-                <div class="t-group">
-                  <button class="t-btn" onclick="splitAtPlayhead()">Split (S)</button>
-                  <button class="t-btn active" id="sim-ab" onclick="toggleSimAB()">A&ndash;B Trim</button>
-                  <button class="t-btn" id="sim-mute" onclick="toggleSimMute()">Audio 85%</button>
-                </div>
-              </div>
-
-              <div class="timeline-area">
-                <div class="tl-toolbar mono">
-                  <span id="tl-meta">DRAG TIMELINE TO SCRUB &middot; 2 CLIPS &middot; MAGNETIC SNAP ON</span>
-                  <span>VRAM CACHE: 14.2 / 20.0 MIB</span>
-                </div>
-                <div class="tl-surface" id="tl-surface">
-                  <div class="tl-ruler mono" id="tl-ruler">
-                    <span>00:00</span><span>00:09</span><span>00:18</span><span>00:27</span><span>00:36</span><span>00:45</span>
-                  </div>
-                  <div class="tl-clips-row" id="tl-clips-row"></div>
-                  <div class="ab-overlay" id="ab-overlay"></div>
-                  <div class="playhead-line" id="sim-playhead" style="left:27%;">
-                    <div class="playhead-cap"></div>
-                  </div>
-                </div>
-              </div>
-            </div>
+          <div class="s-right">
+            <span style="color:#71717a;">20 MiB VRAM CAP</span>
+            <button class="s-save" onclick="simulateSave()">Save Video</button>
           </div>
         </div>
-      </div>
-    </section>
 
-    <section class="metrics-strip mono">
-      <div class="metric-cell">
-        <div class="metric-val">&lt; 40<span class="accent">ms</span></div>
-        <div class="metric-lbl">Cold Startup &amp; &lt;2ms MP4 Probe</div>
-      </div>
-      <div class="metric-cell">
-        <div class="metric-val">20<span class="accent">MiB</span></div>
-        <div class="metric-lbl">Strict Bounded GPU VRAM Cap</div>
-      </div>
-      <div class="metric-cell">
-        <div class="metric-val">10&ndash;20<span class="accent">&times;</span></div>
-        <div class="metric-lbl">NVENC / AMF / QSV / Metal Export</div>
-      </div>
-      <div class="metric-cell">
-        <div class="metric-val">0<span class="accent">!</span></div>
-        <div class="metric-lbl">Unsafe Blocks &middot; Zero Telemetry</div>
-      </div>
-    </section>
+        <div class="stage">
+          <div class="canvas-wrap">
+            <canvas id="skive-canvas" width="960" height="540"></canvas>
+            <div class="osd mono">
+              <span id="osd-tc">00:12:00 / 00:45:00</span>
+              <span id="osd-kf">I-FRAME &middot; 120 HZ</span>
+            </div>
+            <div class="toast mono" id="osd-toast">Exported in 0.28s — Zero-Copy (-c copy)</div>
+          </div>
+        </div>
 
-    <section class="sec" id="architecture">
-      <div class="sec-head">
-        <div>
-          <div class="sec-kicker mono">01 / ENGINEERING</div>
-          <h2>Built like a hardware deck.<br/>Engineered in 100% Safe Rust.</h2>
+        <div class="transport mono">
+          <div class="t-row">
+            <button class="t-btn" onclick="skipSim(-5)">-5s</button>
+            <button class="t-btn play" id="sim-play" onclick="toggleSimPlay()">&#9654;</button>
+            <button class="t-btn" onclick="skipSim(5)">+5s</button>
+            <button class="t-btn" id="sim-speed" onclick="cycleSimSpeed()">1.0x</button>
+          </div>
+          <span id="sim-clock" style="color:#d4d4d8;">00:12:00 / 00:45:00</span>
+          <div class="t-row">
+            <button class="t-btn" onclick="splitAtPlayhead()">Split (S)</button>
+            <button class="t-btn active" id="sim-ab" onclick="toggleSimAB()">A&ndash;B</button>
+            <button class="t-btn" id="sim-mute" onclick="toggleSimMute()">85%</button>
+          </div>
         </div>
-        <p style="color:var(--muted);max-width:420px;font-size:0.92rem;">
-          Zero Electron. Zero WebView2. Pure Safe Rust, native GPU shaders, and strict memory bounds.
-        </p>
-      </div>
-      <div class="grid-3">
-        <div class="cell">
-          <div class="cell-num mono">01 / ZERO-COPY CUT</div>
-          <h3>Instant Lossless + GPU Export</h3>
-          <p>Cut and join MP4/MOV/MKV streams in under a second (<code>-c copy</code>), or export via hardware <code>NVENC</code> / <code>AMF</code> / <code>QSV</code> / <code>VideoToolbox</code> with atomic file writes.</p>
-        </div>
-        <div class="cell">
-          <div class="cell-num mono">02 / PURE-RUST PROBE</div>
-          <h3>&lt; 2 ms MP4 Keyframe Index</h3>
-          <p>Parses <code>stss</code>, <code>stts</code>, and <code>mdhd</code> boxes directly in Safe Rust on load for instant I-frame snapping, frame stepping, and ruler markers.</p>
-        </div>
-        <div class="cell">
-          <div class="cell-num mono">03 / STRICT VRAM CAP</div>
-          <h3>20 MiB Bounded LRU Cache</h3>
-          <p>Dual-budget GPU frame cache with explicit <code>cx.drop_image</code> atlas eviction, capped filmstrip thumbnails, and a 2-frame backpressure playback ring.</p>
-        </div>
-        <div class="cell">
-          <div class="cell-num mono">04 / MASTER CLOCK</div>
-          <h3>In-Process Audio Engine</h3>
-          <p>Native <code>cpal</code> + <code>symphonia</code> audio engine drives the timeline playhead so video chases audio with zero drift and real RMS waveforms.</p>
-        </div>
-        <div class="cell">
-          <div class="cell-num mono">05 / 120HZ GPUI</div>
-          <h3>DirectX 11 &amp; Metal Native</h3>
-          <p>Powered by Zed's GPUI. Instant scrub fallback, 1-click A&ndash;B trim, multi-clip reordering, and zero Chromium RAM spikes.</p>
-        </div>
-        <div class="cell">
-          <div class="cell-num mono">06 / LOCAL-FIRST</div>
-          <h3>No Accounts. No Cloud. No Ads.</h3>
-          <p>All editing and exporting happen strictly on your machine. Zero telemetry, zero analytics, zero background services, MIT open-source.</p>
-        </div>
-      </div>
-    </section>
 
-    <section class="sec" id="benchmarks">
-      <div class="sec-head">
-        <div>
-          <div class="sec-kicker mono">02 / BENCHMARK</div>
-          <h2>SKIVE vs. Clipchamp vs. Avidemux</h2>
+        <div class="timeline">
+          <div class="tl-box" id="tl-surface">
+            <div class="tl-ruler mono" id="tl-ruler">
+              <span>00:00</span><span>00:15</span><span>00:30</span><span>00:45</span>
+            </div>
+            <div class="tl-clips" id="tl-clips"></div>
+            <div class="ab" id="ab-overlay"></div>
+            <div class="playhead" id="sim-playhead" style="left:27%;"></div>
+          </div>
         </div>
-      </div>
-      <div class="table-box">
-        <table>
-          <thead>
-            <tr>
-              <th>Metric</th>
-              <th>SKIVE (Safe Rust + GPUI)</th>
-              <th>Clipchamp (WebView2)</th>
-              <th>Avidemux (Legacy Qt)</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>Cold Startup &amp; File Open</td>
-              <td class="win">&lt; 40 ms (&lt; 2 ms MP4 probe)</td>
-              <td class="lose">4,200 ms</td>
-              <td>900 ms</td>
-            </tr>
-            <tr>
-              <td>VRAM / RAM Cap (4K Scrub)</td>
-              <td class="win">20 MiB Strict Bounded LRU</td>
-              <td class="lose">950 &ndash; 1,800 MB</td>
-              <td>140 MB</td>
-            </tr>
-            <tr>
-              <td>Timeline Preview</td>
-              <td class="win">120 FPS Filmstrip + Real RMS Waveforms</td>
-              <td>60 FPS DOM / WebView</td>
-              <td class="lose">No multi-clip timeline</td>
-            </tr>
-            <tr>
-              <td>A&ndash;B Trim &amp; Keyframe Snap</td>
-              <td class="win">Yes (1-Click A&ndash;B + Magnet Snap)</td>
-              <td class="lose">No keyframe index</td>
-              <td>Yes (Legacy UI)</td>
-            </tr>
-            <tr>
-              <td>Lossless Stream Save</td>
-              <td class="win">Single-Pass Zero-Copy (&lt; 1s)</td>
-              <td class="lose">No (Always re-encodes)</td>
-              <td class="win">Yes</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+      </section>
 
-    <section class="sec" id="security" style="border-bottom:none;">
-      <div class="sec-head">
-        <div>
-          <div class="sec-kicker mono">03 / SECURITY &amp; CODE SIGNING TRANSPARENCY</div>
-          <h2>100% Safe Rust. Verifiable Releases.</h2>
+      <section class="specs">
+        <div class="spec">
+          <div class="spec-k mono">01 / SPEED</div>
+          <h2>&lt; 40 ms startup &middot; &lt; 2 ms MP4 probe</h2>
+          <p>Pure-Rust ISO BMFF parser indexes <code>stss</code>/<code>stts</code> keyframes on load for instant I-frame snapping and single-pass <code>-c copy</code> export.</p>
         </div>
-      </div>
-      <div class="grid-3">
-        <div class="cell">
-          <div class="cell-num mono">ZERO INJECTION</div>
-          <h3><code>#![forbid(unsafe_code)]</code></h3>
-          <p>Zero <code>unsafe</code> blocks, zero script/plugin/DLL injection, zero process memory access, and zero global hooks. Standalone local video editor only.</p>
+        <div class="spec">
+          <div class="spec-k mono">02 / MEMORY</div>
+          <h2>20 MiB bounded GPU cache</h2>
+          <p>Dual-budget LRU frame cache with explicit <code>cx.drop_image</code> atlas eviction, 2-frame backpressure playback ring, and zero-copy <code>Arc&lt;[f32]&gt;</code> waveforms.</p>
         </div>
-        <div class="cell">
-          <div class="cell-num mono">SLSA PROVENANCE</div>
-          <h3>GitHub Actions + SHA-256</h3>
-          <p>Every binary is compiled publicly on GitHub Actions with <code>SHA256SUMS.txt</code> and cryptographic GitHub Build Provenance Attestations.</p>
+        <div class="spec">
+          <div class="spec-k mono">03 / HARDWARE</div>
+          <h2>GPU export &amp; in-process audio</h2>
+          <p>Auto-detects <code>NVENC</code>, <code>AMF</code>, <code>QuickSync</code>, and <code>VideoToolbox</code> with atomic file writes, paired with a native <code>cpal</code> + <code>symphonia</code> audio clock.</p>
         </div>
-        <div class="cell">
-          <div class="cell-num mono">100% OPEN SOURCE</div>
-          <h3>Reproducible &amp; Auditable</h3>
-          <p>MIT licensed with Windows PE hardening (<code>CFG</code>, <code>DEP</code>, <code>ASLR</code>, <code>CET</code>) and full network/subprocess disclosure. Read our <a href="https://github.com/PMiguelP/skive/blob/main/SECURITY.md" target="_blank" rel="noopener" style="text-decoration:underline;color:var(--text);">Security &amp; Privacy Policy</a>.</p>
+        <div class="spec">
+          <div class="spec-k mono">04 / TRUST</div>
+          <h2><code>#![forbid(unsafe_code)]</code> &amp; SLSA</h2>
+          <p>Zero <code>unsafe</code> blocks, zero telemetry, zero <code>cmd.exe</code> or PowerShell downloaders. Every GitHub Release includes <code>SHA256SUMS.txt</code> and SLSA provenance.</p>
         </div>
-      </div>
-    </section>
-  </main>
+      </section>
+    </main>
 
-  <footer class="wrap mono">
-    <span>SKIVE VIDEO EDITOR &mdash; 100% SAFE RUST + GPUI &middot; ZERO TELEMETRY</span>
-    <span>
-      <a href="https://github.com/PMiguelP/skive" target="_blank" rel="noopener">GITHUB</a> &middot;
-      <a href="https://github.com/PMiguelP/skive/blob/main/LICENSE" target="_blank" rel="noopener">MIT LICENSE</a> &middot;
-      <a href="https://github.com/PMiguelP/skive/blob/main/SECURITY.md" target="_blank" rel="noopener">SECURITY &amp; SIGNING POLICY</a>
-    </span>
-  </footer>
-
-  <!-- Download Modal -->
-  <div class="modal-backdrop" id="dl-modal" onclick="if(event.target===this)this.classList.remove('open')">
-    <div class="modal">
-      <h3 style="font-size:1.1rem;margin-bottom:8px;" id="dl-title">Downloading SKIVE for Windows…</h3>
-      <p style="color:var(--muted);font-size:0.88rem;" id="dl-desc">
-        Portable 64-bit DirectX 11 executable. Zero installer bloat.
-      </p>
-      <div class="code-box mono" id="dl-cmd">cargo build --release --target x86_64-pc-windows-msvc</div>
-      <p style="color:var(--muted);font-size:0.8rem;margin-bottom:18px;">
-        Optional Windows FFmpeg helper downloads from official Gyan.dev if not already installed on PATH.
-      </p>
-      <div style="display:flex;justify-content:flex-end;gap:10px;">
-        <button class="btn btn-ghost btn-sm" onclick="document.getElementById('dl-modal').classList.remove('open')">Close</button>
-        <a id="dl-blob-link" class="btn btn-white btn-sm" download="SKIVE-Quickstart.txt" href="#">Save Quickstart</a>
-      </div>
-    </div>
+    <footer class="mono">
+      <span>SKIVE &mdash; Built in Safe Rust + GPUI</span>
+      <span>
+        <a href="https://github.com/PMiguelP/skive" target="_blank" rel="noopener">GitHub</a> &middot;
+        <a href="https://github.com/PMiguelP/skive/blob/main/LICENSE" target="_blank" rel="noopener">MIT</a> &middot;
+        <a href="https://github.com/PMiguelP/skive/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
+      </span>
+    </footer>
   </div>
 
   <script>
-    // --- Dark / Light Theme Switch (Dark Default, Video Canvas Always Black) ---
     function applySiteTheme(mode) {
       const root = document.documentElement;
+      const btn = document.getElementById('theme-toggle');
       if (mode === 'light') {
         root.setAttribute('data-theme', 'light');
-        document.getElementById('theme-toggle').textContent = 'Dark';
+        btn.textContent = 'Dark';
       } else {
         root.removeAttribute('data-theme');
-        document.getElementById('theme-toggle').textContent = 'Light';
+        btn.textContent = 'Light';
       }
     }
     function toggleSiteTheme() {
@@ -1031,328 +571,220 @@
     }
     applySiteTheme(localStorage.getItem('skive_theme') || 'dark');
 
-    // --- 1:1 Interactive SKIVE 60FPS Canvas + Timeline Simulator ---
+    // Interactive 60FPS GPUI Studio Simulator
     const DURATION = 45.0;
-    let simTime = 12.15;
-    let simPlaying = true;
-    let simSpeed = 1.0;
-    let simMuted = false;
-    let simAB = true;
-    let simPreset = { name: 'Lossless Copy (-c copy)', time: '0.28s' };
+    let simTime = 12.15, simPlaying = true, simSpeed = 1.0, simMuted = false, simAB = true;
     let clips = [
-      { id: 1, start: 0, end: 22.5, label: 'CLIP 01 · INTRO' },
-      { id: 2, start: 22.5, end: 45.0, label: 'CLIP 02 · CLUTCH' }
+      { id: 1, start: 0, end: 22.5, label: 'CLIP 01' },
+      { id: 2, start: 22.5, end: 45.0, label: 'CLIP 02' }
     ];
-    let selectedClipId = 1;
-    let draggingTl = false;
-    let lastFrameTs = performance.now();
-    let toastTimer = null;
+    let selectedClipId = 1, dragging = false, lastTs = performance.now(), toastTimer = null;
 
     const canvas = document.getElementById('skive-canvas');
     const ctx = canvas.getContext('2d');
     const tlSurface = document.getElementById('tl-surface');
-    const tlClipsRow = document.getElementById('tl-clips-row');
+    const tlClips = document.getElementById('tl-clips');
     const tlRuler = document.getElementById('tl-ruler');
 
-    // Populate I-frame diamond markers on ruler
     for (let i = 1; i < 15; i++) {
-      const d = document.createElement('i');
-      d.className = 'kf-diamond';
-      d.style.left = `${(i / 15) * 100}%`;
-      tlRuler.appendChild(d);
+      const k = document.createElement('i');
+      k.className = 'kf';
+      k.style.left = `${(i / 15) * 100}%`;
+      tlRuler.appendChild(k);
     }
 
     function fmtTC(t) {
-      const clamped = Math.max(0, Math.min(DURATION, t));
-      const mm = String(Math.floor(clamped / 60)).padStart(2, '0');
-      const ss = String(Math.floor(clamped % 60)).padStart(2, '0');
-      const ff = String(Math.floor((clamped % 1) * 30)).padStart(2, '0');
-      return `${mm}:${ss}:${ff}`;
+      const c = Math.max(0, Math.min(DURATION, t));
+      const m = String(Math.floor(c / 60)).padStart(2, '0');
+      const s = String(Math.floor(c % 60)).padStart(2, '0');
+      const f = String(Math.floor((c % 1) * 30)).padStart(2, '0');
+      return `${m}:${s}:${f}`;
     }
 
-    function renderClipsDOM() {
-      tlClipsRow.innerHTML = '';
+    function renderClips() {
+      tlClips.innerHTML = '';
       clips.forEach((c, idx) => {
         const pct = ((c.end - c.start) / DURATION) * 100;
         const el = document.createElement('div');
-        el.className = `tl-clip${c.id === selectedClipId ? ' selected' : ''}`;
+        el.className = `clip${c.id === selectedClipId ? ' selected' : ''}`;
         el.style.width = `${pct}%`;
-        el.onclick = (e) => {
-          e.stopPropagation();
-          selectedClipId = c.id;
-          renderClipsDOM();
-        };
+        el.onclick = (e) => { e.stopPropagation(); selectedClipId = c.id; renderClips(); };
 
-        const head = document.createElement('div');
-        head.className = 'clip-head mono';
-        head.innerHTML = `<span>${c.label}</span><span style="color:#71717a;">${(c.end - c.start).toFixed(1)}s</span>`;
+        const lbl = document.createElement('div');
+        lbl.className = 'clip-lbl mono';
+        lbl.innerHTML = `<span>${c.label}</span><span>${(c.end - c.start).toFixed(1)}s</span>`;
 
         const wave = document.createElement('div');
-        wave.className = 'clip-wave';
-        const bars = Math.max(8, Math.round(pct * 1.15));
+        wave.className = 'wave';
+        const bars = Math.max(8, Math.round(pct * 1.1));
         for (let b = 0; b < bars; b++) {
           const bar = document.createElement('i');
-          const seed = (idx * 31 + b * 17 + c.start * 7);
-          const h = 14 + Math.abs(Math.sin(seed * 0.27) * 58 + Math.cos(seed * 0.71) * 24);
-          bar.style.height = `${Math.min(96, Math.round(h))}%`;
+          const seed = idx * 31 + b * 17 + c.start * 7;
+          bar.style.height = `${Math.min(94, Math.round(14 + Math.abs(Math.sin(seed * 0.27) * 56 + Math.cos(seed * 0.71) * 22)))}%`;
           wave.appendChild(bar);
         }
-
-        el.appendChild(head);
+        el.appendChild(lbl);
         el.appendChild(wave);
-        tlClipsRow.appendChild(el);
+        tlClips.appendChild(el);
       });
-      document.getElementById('tl-meta').textContent =
-        `DRAG TIMELINE TO SCRUB · ${clips.length} CLIPS · MAGNETIC SNAP ON`;
     }
 
-    function drawCinemaFrame(t) {
-      const w = canvas.width;
-      const h = canvas.height;
-
-      // Deep studio gradient background
-      const bg = ctx.createLinearGradient(0, 0, w, h);
-      bg.addColorStop(0, '#050507');
-      bg.addColorStop(0.5, '#0c0c10');
-      bg.addColorStop(1, '#040406');
-      ctx.fillStyle = bg;
+    function drawFrame(t) {
+      const w = canvas.width, h = canvas.height;
+      ctx.fillStyle = '#050507';
       ctx.fillRect(0, 0, w, h);
 
-      // Perspective 3D motion grid (moves smoothly with playhead time!)
       ctx.save();
-      const horizonY = h * 0.56;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      const hy = h * 0.56;
+      ctx.strokeStyle = 'rgba(255,255,255,0.07)';
       ctx.lineWidth = 1;
-      for (let i = -8; i <= 8; i++) {
+      for (let i = -7; i <= 7; i++) {
         ctx.beginPath();
-        ctx.moveTo(w / 2 + i * 32, horizonY);
+        ctx.moveTo(w / 2 + i * 32, hy);
         ctx.lineTo(w / 2 + i * 165, h);
         ctx.stroke();
       }
-      const speedPhase = (t * 1.4) % 1;
-      for (let r = 0; r < 8; r++) {
-        const p = (r + speedPhase) / 8;
-        const y = horizonY + Math.pow(p, 1.85) * (h - horizonY);
-        ctx.strokeStyle = `rgba(255, 255, 255, ${(0.03 + p * 0.14).toFixed(3)})`;
+      const ph = (t * 1.3) % 1;
+      for (let r = 0; r < 7; r++) {
+        const p = (r + ph) / 7;
+        const y = hy + Math.pow(p, 1.85) * (h - hy);
+        ctx.strokeStyle = `rgba(255,255,255,${(0.03 + p * 0.12).toFixed(3)})`;
         ctx.beginPath();
         ctx.moveTo(0, y);
         ctx.lineTo(w, y);
         ctx.stroke();
       }
 
-      // Kinetic cinema light sweep + surgical signal red laser slice
-      const cx = w * (0.25 + 0.5 * (0.5 + 0.5 * Math.sin(t * 0.85)));
-      const cy = h * (0.42 + 0.08 * Math.cos(t * 1.3));
-      const glow = ctx.createRadialGradient(cx, cy, 8, cx, cy, 240);
-      glow.addColorStop(0, 'rgba(255, 59, 48, 0.34)');
-      glow.addColorStop(0.45, 'rgba(255, 255, 255, 0.08)');
-      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = glow;
-      ctx.fillRect(0, 0, w, h);
-
-      // Dynamic geometric kinetic sculpture (changes per clip!)
-      const activeClip = clips.find(c => t >= c.start && t <= c.end) || clips[0];
-      const clipIdx = clips.indexOf(activeClip);
+      const activeIdx = Math.max(0, clips.findIndex(c => t >= c.start && t <= c.end));
       ctx.translate(w / 2, h * 0.44);
-      ctx.rotate(t * 0.35 + clipIdx * 0.8);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.rotate(t * 0.35 + activeIdx * 0.8);
+      ctx.strokeStyle = 'rgba(255,255,255,0.75)';
       ctx.lineWidth = 2;
-      ctx.strokeRect(-68, -68, 136, 136);
+      ctx.strokeRect(-64, -64, 128, 128);
       ctx.rotate(-t * 0.7);
       ctx.strokeStyle = '#ff3b30';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.moveTo(-98, 56);
-      ctx.lineTo(98, -56);
+      ctx.moveTo(-92, 52);
+      ctx.lineTo(92, -52);
       ctx.stroke();
       ctx.restore();
 
-      // Audio-reactive live spectrum bars at bottom of monitor
-      const barCount = 36;
-      const bw = 5;
-      const gap = 4;
-      const totalW = barCount * (bw + gap);
-      const startX = (w - totalW) / 2;
-      for (let i = 0; i < barCount; i++) {
-        const amp = simMuted ? 3 : 6 + Math.abs(Math.sin(t * 6.5 + i * 0.42) * 26 + Math.cos(t * 3.1 + i * 0.8) * 14);
-        ctx.fillStyle = i % 9 === 0 ? '#ff3b30' : 'rgba(255, 255, 255, 0.55)';
-        ctx.fillRect(startX + i * (bw + gap), h - 22 - amp, bw, amp);
+      const bars = 32, bw = 5, gap = 4, sx = (w - bars * (bw + gap)) / 2;
+      for (let i = 0; i < bars; i++) {
+        const amp = simMuted ? 3 : 6 + Math.abs(Math.sin(t * 6.5 + i * 0.42) * 24 + Math.cos(t * 3.1 + i * 0.8) * 12);
+        ctx.fillStyle = i % 8 === 0 ? '#ff3b30' : 'rgba(255,255,255,0.48)';
+        ctx.fillRect(sx + i * (bw + gap), h - 20 - amp, bw, amp);
       }
-
-      // Center safe-frame reticle
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(26, 26, w - 52, h - 52);
     }
 
     function updateHUD() {
       const tc = fmtTC(simTime);
       document.getElementById('osd-tc').textContent = `${tc} / 00:45:00`;
-      document.getElementById('sim-clock').innerHTML = `${tc} <span>/ 00:45:00</span>`;
-      const isKf = Math.abs((simTime % 3.0)) < 0.16;
-      document.getElementById('osd-kf').textContent = isKf ? 'I-FRAME SNAP · 120 HZ GPU' : 'LIVE BGRA · 120 HZ GPU';
+      document.getElementById('sim-clock').textContent = `${tc} / 00:45:00`;
+      document.getElementById('osd-kf').textContent = Math.abs(simTime % 3.0) < 0.16 ? 'I-FRAME · 120 HZ' : 'BGRA · 120 HZ';
       document.getElementById('sim-playhead').style.left = `${(simTime / DURATION) * 100}%`;
-      document.getElementById('canvas-box').classList.toggle('playing', simPlaying);
       document.getElementById('sim-play').innerHTML = simPlaying ? '&#10074;&#10074;' : '&#9654;';
     }
 
     function tick(now) {
-      const dt = Math.min(0.05, (now - lastFrameTs) / 1000);
-      lastFrameTs = now;
-      if (simPlaying && !draggingTl) {
-        simTime = (simTime + dt * simSpeed) % DURATION;
-      }
-      drawCinemaFrame(simTime);
+      const dt = Math.min(0.05, (now - lastTs) / 1000);
+      lastTs = now;
+      if (simPlaying && !dragging) simTime = (simTime + dt * simSpeed) % DURATION;
+      drawFrame(simTime);
       updateHUD();
       requestAnimationFrame(tick);
     }
 
-    function scrubFromPointer(clientX) {
-      const rect = tlSurface.getBoundingClientRect();
-      const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-      simTime = frac * DURATION;
+    function scrub(x) {
+      const r = tlSurface.getBoundingClientRect();
+      simTime = Math.max(0, Math.min(1, (x - r.left) / r.width)) * DURATION;
       updateHUD();
     }
-
-    tlSurface.addEventListener('pointerdown', (e) => {
-      draggingTl = true;
-      tlSurface.setPointerCapture(e.pointerId);
-      scrubFromPointer(e.clientX);
-    });
-    tlSurface.addEventListener('pointermove', (e) => {
-      if (draggingTl) scrubFromPointer(e.clientX);
-    });
-    tlSurface.addEventListener('pointerup', () => { draggingTl = false; });
+    tlSurface.addEventListener('pointerdown', (e) => { dragging = true; tlSurface.setPointerCapture(e.pointerId); scrub(e.clientX); });
+    tlSurface.addEventListener('pointermove', (e) => { if (dragging) scrub(e.clientX); });
+    tlSurface.addEventListener('pointerup', () => { dragging = false; });
 
     function toggleSimPlay() { simPlaying = !simPlaying; updateHUD(); }
-    function skipSim(delta) { simTime = Math.max(0, Math.min(DURATION, simTime + delta)); updateHUD(); }
+    function skipSim(d) { simTime = Math.max(0, Math.min(DURATION, simTime + d)); updateHUD(); }
     function cycleSimSpeed() {
       simSpeed = simSpeed === 1.0 ? 2.0 : simSpeed === 2.0 ? 0.5 : 1.0;
       document.getElementById('sim-speed').textContent = `${simSpeed.toFixed(1)}x`;
     }
     function toggleSimMute() {
       simMuted = !simMuted;
-      document.getElementById('sim-mute').textContent = simMuted ? 'Muted' : 'Audio 85%';
+      document.getElementById('sim-mute').textContent = simMuted ? 'Muted' : '85%';
     }
     function toggleSimAB() {
       simAB = !simAB;
       document.getElementById('ab-overlay').style.opacity = simAB ? '1' : '0';
       document.getElementById('sim-ab').classList.toggle('active', simAB);
     }
-    function splitAtPlayhead() {
-      const idx = clips.findIndex(c => simTime > c.start + 1.2 && simTime < c.end - 1.2);
-      if (idx === -1) return;
-      const c = clips[idx];
-      const nextId = Math.max(...clips.map(x => x.id)) + 1;
-      clips.splice(idx, 1,
-        { id: c.id, start: c.start, end: simTime, label: c.label },
-        { id: nextId, start: simTime, end: c.end, label: `CLIP 0${clips.length + 1} · CUT` }
-      );
-      selectedClipId = nextId;
-      renderClipsDOM();
-      showToast(`Split at ${fmtTC(simTime)} — ${clips.length} clips ready`);
-    }
-    function resetDemoClips() {
-      clips = [
-        { id: 1, start: 0, end: 22.5, label: 'CLIP 01 · INTRO' },
-        { id: 2, start: 22.5, end: 45.0, label: 'CLIP 02 · CLUTCH' }
-      ];
-      selectedClipId = 1;
-      renderClipsDOM();
-    }
-    function setPreset(btn, name, time) {
-      document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      simPreset = { name, time };
-    }
     function showToast(msg) {
       const t = document.getElementById('osd-toast');
       t.textContent = msg;
       t.classList.add('show');
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+      toastTimer = setTimeout(() => t.classList.remove('show'), 2400);
     }
-    function simulateSave() {
-      showToast(`Exported ${clips.length} clips in ${simPreset.time} — ${simPreset.name}`);
+    function splitAtPlayhead() {
+      const idx = clips.findIndex(c => simTime > c.start + 1.2 && simTime < c.end - 1.2);
+      if (idx === -1) return;
+      const c = clips[idx], nextId = Math.max(...clips.map(x => x.id)) + 1;
+      clips.splice(idx, 1,
+        { id: c.id, start: c.start, end: simTime, label: c.label },
+        { id: nextId, start: simTime, end: c.end, label: `CLIP 0${clips.length + 1}` }
+      );
+      selectedClipId = nextId;
+      renderClips();
+      showToast(`Split at ${fmtTC(simTime)} — ${clips.length} clips`);
     }
+    function simulateSave() { showToast(`Exported ${clips.length} clips in 0.28s — Zero-Copy (-c copy)`); }
 
-    renderClipsDOM();
+    renderClips();
     requestAnimationFrame(tick);
 
-    // --- Live GitHub Release Version Sync ---
+    // Live GitHub Release Sync
     let releaseMeta = {
       version: 'v0.2.9',
       repo: 'PMiguelP/skive',
-      windows_url: 'https://github.com/PMiguelP/skive/releases/download/v0.2.5/skive-v0.2.5-windows-x64.exe',
-      macos_url: 'https://github.com/PMiguelP/skive/releases/download/v0.2.5/skive-v0.2.5-macos.zip'
+      windows_url: 'https://github.com/PMiguelP/skive/releases/download/v0.2.9/skive-v0.2.9-windows-x64.exe',
+      macos_url: 'https://github.com/PMiguelP/skive/releases/download/v0.2.9/skive-v0.2.9-macos.zip'
     };
-
-    function applyVersionMeta(data) {
-      if (!data || !data.version) return;
-      releaseMeta = data;
-      document.getElementById('site-version').textContent = data.version;
-      document.getElementById('nav-version').textContent = data.version;
+    function applyVersionMeta(d) {
+      if (!d || !d.version) return;
+      releaseMeta = d;
+      document.getElementById('site-version').textContent = d.version;
+      document.getElementById('nav-version').textContent = d.version;
     }
-
-    async function loadVersionMeta() {
+    (async () => {
       try {
-        const res = await fetch(`./version.json?t=${Date.now()}`, { cache: 'no-store' });
-        if (res.ok) applyVersionMeta(await res.json());
+        const r = await fetch(`./version.json?t=${Date.now()}`, { cache: 'no-store' });
+        if (r.ok) applyVersionMeta(await r.json());
       } catch (_) {}
-
       try {
         const repo = releaseMeta.repo || 'PMiguelP/skive';
         const gh = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { cache: 'no-store' });
         if (gh.ok) {
           const rel = await gh.json();
           if (rel && rel.tag_name) {
-            const winAsset = (rel.assets || []).find(a => a.name.toLowerCase().includes('windows'));
-            const macAsset = (rel.assets || []).find(a => a.name.toLowerCase().includes('macos'));
+            const win = (rel.assets || []).find(a => a.name.toLowerCase().includes('windows'));
+            const mac = (rel.assets || []).find(a => a.name.toLowerCase().includes('macos'));
             applyVersionMeta({
               version: rel.tag_name,
               repo,
-              windows_url: winAsset ? winAsset.browser_download_url : releaseMeta.windows_url,
-              macos_url: macAsset ? macAsset.browser_download_url : releaseMeta.macos_url
+              windows_url: win ? win.browser_download_url : releaseMeta.windows_url,
+              macos_url: mac ? mac.browser_download_url : releaseMeta.macos_url
             });
           }
         }
       } catch (_) {}
-    }
-    loadVersionMeta();
+    })();
 
     function startDownload(os) {
-      const ver = releaseMeta.version || 'v0.2.5';
-      if (os === 'windows' && releaseMeta.windows_url) {
-        window.location.href = releaseMeta.windows_url;
-        return;
-      }
-      if (os === 'macos' && releaseMeta.macos_url) {
-        window.location.href = releaseMeta.macos_url;
-        return;
-      }
-
-      const modal = document.getElementById('dl-modal');
-      const title = document.getElementById('dl-title');
-      const desc = document.getElementById('dl-desc');
-      const cmd = document.getElementById('dl-cmd');
-      const link = document.getElementById('dl-blob-link');
-
-      if (os === 'windows') {
-        title.textContent = `SKIVE ${ver} for Windows (64-bit .exe)`;
-        desc.textContent = 'Native DirectX 11 120Hz single-file binary.';
-        cmd.textContent = 'cargo build --release --target x86_64-pc-windows-msvc';
-        const txt = `SKIVE ${ver} for Windows 10/11 (64-bit)\r\n====================================\r\ncargo build --release\r\n-> target\\release\\skive.exe\r\n`;
-        link.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' }));
-        link.download = `SKIVE-${ver}-Windows-Setup.txt`;
-      } else {
-        title.textContent = `SKIVE ${ver} for macOS (Apple Silicon & Intel)`;
-        desc.textContent = 'Native Metal 120Hz binary.';
-        cmd.textContent = 'cargo run --release';
-        const txt = `SKIVE ${ver} for macOS (Metal 120Hz)\n==================================\ncargo run --release\n-> target/release/skive\n`;
-        link.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' }));
-        link.download = `SKIVE-${ver}-macOS-Setup.txt`;
-      }
-      modal.classList.add('open');
+      if (os === 'windows' && releaseMeta.windows_url) { window.location.href = releaseMeta.windows_url; return; }
+      if (os === 'macos' && releaseMeta.macos_url) { window.location.href = releaseMeta.macos_url; return; }
+      window.open(`https://github.com/${releaseMeta.repo || 'PMiguelP/skive'}/releases/latest`, '_blank', 'noopener');
     }
   </script>
 </body>
