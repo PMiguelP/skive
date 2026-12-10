@@ -122,43 +122,49 @@ struct UiTheme {
     cta_bg: u32,
     cta_hover: u32,
     cta_text: u32,
+    blue_bg: u32,
+    blue_hover: u32,
     active_bg: u32,
 }
 
 impl UiTheme {
     const fn dark() -> Self {
         Self {
-            bg: 0x000000,
-            surface: 0x0A0A0B,
-            surface_alt: 0x121214,
-            surface_hover: 0x1C1C1F,
-            border: 0x1C1C1F,
-            border_hi: 0x2E2E33,
-            text: 0xFFFFFF,
-            text_sec: 0xD4D4D8,
-            text_muted: 0x71717A,
-            cta_bg: 0xFFFFFF,
-            cta_hover: 0xE4E4E7,
-            cta_text: 0x000000,
-            active_bg: 0xFFFFFF1C,
+            bg: 0x0F1214,
+            surface: 0x15191D,
+            surface_alt: 0x1C2126,
+            surface_hover: 0x252A30,
+            border: 0x252A30,
+            border_hi: 0x343B43,
+            text: 0xECEFF1,
+            text_sec: 0xCFD5DB,
+            text_muted: 0x808486,
+            cta_bg: 0xD85540,
+            cta_hover: 0xE56A56,
+            cta_text: 0xFFFFFF,
+            blue_bg: 0x5C78E2,
+            blue_hover: 0x70A1EA,
+            active_bg: 0x5C78E228,
         }
     }
 
     const fn light() -> Self {
         Self {
-            bg: 0xF4F4F5,
+            bg: 0xECEFF1,
             surface: 0xFFFFFF,
-            surface_alt: 0xECECEF,
-            surface_hover: 0xE4E4E7,
-            border: 0xE4E4E7,
-            border_hi: 0xD4D4D8,
-            text: 0x09090B,
-            text_sec: 0x27272A,
-            text_muted: 0x71717A,
-            cta_bg: 0x09090B,
-            cta_hover: 0x27272A,
+            surface_alt: 0xE3E7EA,
+            surface_hover: 0xD5DADE,
+            border: 0xD5DADE,
+            border_hi: 0xBFC6CC,
+            text: 0x0F1214,
+            text_sec: 0x343B43,
+            text_muted: 0x6C757D,
+            cta_bg: 0xC94632,
+            cta_hover: 0xD85540,
             cta_text: 0xFFFFFF,
-            active_bg: 0x09090B14,
+            blue_bg: 0x465DB4,
+            blue_hover: 0x5C78E2,
+            active_bg: 0x5C78E222,
         }
     }
 
@@ -1640,7 +1646,7 @@ impl SkiveEditor {
                                                     .border_1()
                                                     .cursor_pointer()
                                                     .bg(if active {
-                                                        rgba(0xFFFFFF1C)
+                                                        rgba(0x5C78E230)
                                                     } else {
                                                         rgb(0x121214)
                                                     })
@@ -2047,12 +2053,12 @@ impl SkiveEditor {
                                     svg()
                                         .path("icons/volume-mute.svg")
                                         .size(px(13.))
-                                        .text_color(rgb(0xFF3B30)),
+                                        .text_color(rgb(0xD85540)),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
-                                        .text_color(rgb(0xFF6961))
+                                        .text_color(rgb(0xE56A56))
                                         .child("Muted"),
                                 ),
                         )
@@ -2210,11 +2216,11 @@ impl SkiveEditor {
                                     .w(px(40.))
                                     .h(px(30.))
                                     .rounded(px(4.))
-                                    .bg(rgb(t.cta_bg))
+                                    .bg(rgb(t.blue_bg))
                                     .border_1()
-                                    .border_color(rgb(t.cta_bg))
+                                    .border_color(rgb(t.blue_hover))
                                     .cursor_pointer()
-                                    .hover(move |s| s.bg(rgb(t.cta_hover)))
+                                    .hover(move |s| s.bg(rgb(t.blue_hover)))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -2229,7 +2235,7 @@ impl SkiveEditor {
                                                 "icons/play.svg"
                                             })
                                             .size(px(14.))
-                                            .text_color(rgb(t.cta_text)),
+                                            .text_color(rgb(0xFFFFFF)),
                                     ),
                             )
                             .child(skip_pill_btn(
@@ -2281,7 +2287,7 @@ impl SkiveEditor {
                                     .border_color(rgb(0x2E2E33))
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rgb(0xFF3B30))
+                                    .text_color(rgb(0xD85540))
                                     .cursor_pointer()
                                     .hover(|s| s.bg(rgb(0x1C1C1F)))
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -2494,7 +2500,7 @@ impl SkiveEditor {
                                             .border_color(rgb(0x27272A))
                                             .text_xs()
                                             .text_color(if zoom_level > 1.05 {
-                                                rgb(0xFF3B30)
+                                                rgb(0xD85540)
                                             } else {
                                                 rgb(0xA1A1AA)
                                             })
@@ -2716,7 +2722,7 @@ impl SkiveEditor {
                                                                 origin: point(ox + w * af, oy),
                                                                 size: size(w * (bf - af), h),
                                                             },
-                                                            rgba(0xFFFFFF12),
+                                                            rgba(0x5C78E224),
                                                         ));
                                                         window.paint_quad(fill(
                                                             Bounds {
@@ -3102,7 +3108,7 @@ impl SkiveEditor {
                                                             origin: point(ph_x - px(1.), oy),
                                                             size: size(px(2.), h),
                                                         },
-                                                        rgb(0xFF3B30),
+                                                        rgb(0xD85540),
                                                     ));
                                                     window.paint_quad(quad(
                                                         Bounds {
@@ -3110,9 +3116,9 @@ impl SkiveEditor {
                                                             size: size(px(10.), px(9.)),
                                                         },
                                                         px(2.),
-                                                        rgb(0xFF3B30),
+                                                        rgb(0xD85540),
                                                         px(1.),
-                                                        rgb(0xFF6961),
+                                                        rgb(0xE56A56),
                                                         Default::default(),
                                                     ));
                                                 }
