@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SKIVE — All-in-One Windows Capture, 900s Replay Buffer &amp; Lossless Editor</title>
+  <title>SKIVE — Instant Lossless 120Hz Video Editor for Windows &amp; macOS</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='120' height='120' viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Crect x='4' y='4' width='112' height='112' rx='20' fill='%23171815' stroke='%23383C31' stroke-width='4'/%3E%3Cpolygon points='24,30 78,30 34,74 24,74' fill='%23E5E5DF'/%3E%3Cpolygon points='86,46 96,46 96,90 42,90' fill='%238F9187'/%3E%3Cline x1='20' y1='98' x2='100' y2='18' stroke='%235A6037' stroke-width='9' stroke-linecap='round'/%3E%3C/svg%3E" />
   <style>
     :root {
@@ -511,7 +511,7 @@
           <line x1="20" y1="98" x2="100" y2="18" stroke="url(#nav-beam)" stroke-width="9" stroke-linecap="round"/>
         </svg>
         SKIVE
-        <span id="nav-version" class="ver-tag">v0.2.1</span>
+        <span id="nav-version" class="ver-tag">v0.1.0</span>
       </a>
       <div class="nav-links">
         <a href="#features">Architecture</a>
@@ -523,10 +523,10 @@
 
   <main class="container">
     <section class="hero" id="download">
-      <div class="eyebrow">100% Safe Rust &amp; GPUI  —  Windows DXGI Capture &amp; Lossless Editor</div>
-      <h1>Clip with <span>F9</span>. Cut in <span>under a second</span>.<br/>All-in-one studio. Zero OBS bloat.</h1>
+      <div class="eyebrow">100% Safe Rust &amp; GPUI  —  DirectX 11 &amp; Metal</div>
+      <h1>Cut 4K video in <span>under a second</span>.<br/>Simple timeline. Hardware speed.</h1>
       <p>
-        Capture 60fps gameplay with zero DLL hooks, keep a crash-proof 900s Replay Buffer with per-app WASAPI multi-track audio, and trim clips losslessly in one ultra-light Safe Rust app.
+        No cloud uploads, no accounts, no Electron bloat. Skive pairs Avidemux's zero-reencode stream cutting and keyframe index with a fluid 120Hz filmstrip timeline built in safe Rust.
       </p>
 
       <div class="download-row">
@@ -544,7 +544,7 @@
           Download for macOS (.zip)
         </button>
       </div>
-      <div class="os-meta"><strong id="site-version" style="color:#e5e5df;">v0.2.1</strong> &middot; Windows 10/11 64-bit Portable .exe &middot; macOS 13+ Apple Silicon &amp; Intel &middot; MIT Open Source</div>
+      <div class="os-meta"><strong id="site-version" style="color:#e5e5df;">v0.1.0</strong> &middot; Windows 10/11 64-bit Portable .exe &middot; macOS 13+ Apple Silicon &amp; Intel &middot; MIT Open Source</div>
       <div class="verify-line">
         Verified GitHub Actions builds with SHA-256 &amp; SLSA Provenance &middot;
         <a href="https://github.com/PMiguelP/skive/blob/main/SECURITY.md" target="_blank" rel="noopener">Security &amp; Signing Policy</a>
@@ -555,13 +555,11 @@
         <div class="mock-header">
           <div style="display:flex;align-items:center;gap:12px;">
             <strong style="color:#e5e5df;letter-spacing:0.04em;">SKIVE</strong>
-            <span class="ctl-btn active" style="padding:2px 8px;font-size:0.7rem;">Edit</span>
-            <span class="ctl-btn" style="padding:2px 8px;font-size:0.7rem;color:#c9a45c;">Capture &bull;</span>
-            <span class="ctl-btn" style="padding:2px 8px;font-size:0.7rem;">Clips</span>
-            <span style="color:#8f9187;">SKIVE_Replay_1080p60.mp4</span>
+            <span style="color:#8f9187;">studio_4k60.mp4</span>
+            <span style="color:#6c6f66;">3840&times;2160  60 fps</span>
           </div>
           <div class="win-controls">
-            <span style="color:#9ba468;">900s Replay &middot; F9 Clip &middot; F7 Shot &middot; AMD/NVENC/QSV</span>
+            <span style="color:#9ba468;">Metal / DX11 &middot; 120 FPS &middot; 42 MB RAM</span>
             <span class="ctl-btn active" style="padding:3px 9px;font-size:0.72rem;" onclick="startDownload('windows')">Save Video</span>
           </div>
         </div>
@@ -629,85 +627,70 @@
     </section>
 
     <section class="section" id="features">
-      <h2 class="section-title">All-in-one capture, replay &amp; lossless cut.</h2>
-      <p class="section-sub">Replaces OBS + external clippers + editors in one zero-bloat Safe Rust binary built for Windows gaming.</p>
+      <h2 class="section-title">Engineered for speed. Simple on first launch.</h2>
+      <p class="section-sub">Opens in milliseconds, scrubs with zero black flashes, and saves lossless cuts without touching video quality.</p>
       <div class="grid-3">
         <div class="card">
-          <div class="stat-big">900s</div>
-          <h3>Smart Replay Buffer &amp; Custom F9</h3>
-          <p>Rolling 15-minute GOP ring buffer with auto-start on launch toggle, customizable <code>F9</code> / <code>F7</code> global hotkeys, crash-safe Hybrid MP4, and optional <code>&lt;64 MiB</code> NVMe spill mode.</p>
-        </div>
-        <div class="card">
-          <div class="stat-big">0 Hooks</div>
-          <h3>Anti-Cheat Safe DXGI GPU Capture</h3>
-          <p>Zero DLL injection (never blocked by FiveM/EAC/BattlEye), automatic GPU hardware encoding (AMD AMF, NVIDIA NVENC, Intel QSV), Preview Off by default, and self-healing alt-tab watchdog.</p>
-        </div>
-        <div class="card">
-          <div class="stat-big">6 Tracks</div>
-          <h3>Per-App WASAPI Multi-Track Mixer</h3>
-          <p>Isolate Game, Mic, Spotify, and YouTube via native Windows Process Loopback with live <code>-60..0 dB</code> VU meters and multi-track AAC stems so you can mute music after clipping.</p>
-        </div>
-        <div class="card">
           <div class="stat-big">&lt; 2 ms</div>
-          <h3>Instant Clip Library &amp; Keyframe Index</h3>
-          <p>Press <code>F9</code> and open any saved clip in one click. Pure-Rust ISO BMFF parser reads MP4/MOV I-frame tables directly while real RMS waveforms and filmstrip load in parallel.</p>
+          <h3>Instant Open &amp; Keyframe Index</h3>
+          <p>Pure-Rust ISO BMFF parser reads duration, FPS, and MP4/MOV I-frame tables directly while first frame, real RMS waveform, and filmstrip load in parallel.</p>
         </div>
         <div class="card">
           <div class="stat-big">1-Pass</div>
-          <h3>Zero-Copy Lossless Export</h3>
-          <p>Split, reorder, or A&ndash;B trim and save via single-pass stream-copy concat with zero temp media files and zero quality loss.</p>
+          <h3>Zero-Copy Multi-Clip Export</h3>
+          <p>Split, reorder, or A&ndash;B trim and save via single-pass stream-copy concat with zero temp media files, or hardware Apple VideoToolbox H.264/HEVC.</p>
         </div>
         <div class="card">
-          <div class="stat-big">100% Safe</div>
-          <h3>Strict Memory Caps &amp; System Tray</h3>
-          <p>Enforced <code>#![forbid(unsafe_code)]</code>, dual-budget 48 MiB GPU texture LRU with explicit VRAM eviction, zero-alloc audio loops, and silent background tray mode.</p>
+          <div class="stat-big">48 MiB</div>
+          <h3>100% Safe Rust Memory Cap</h3>
+          <p>Enforced <code>#![forbid(unsafe_code)]</code>, dual-budget LRU GPU texture cache with explicit VRAM eviction, 4-frame backpressure ring buffer, and zero-alloc audio resampling.</p>
         </div>
       </div>
     </section>
 
     <section class="section" id="benchmarks">
       <h2 class="section-title">How SKIVE Compares</h2>
-      <p class="section-sub">All-in-one Capture + Replay Buffer + Lossless Editor vs. juggling separate apps on Windows 11.</p>
+      <p class="section-sub">Measured on 4K60 H.264 footage on Windows 11 &amp; macOS.</p>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Capability</th>
-              <th>SKIVE Studio (Safe Rust + GPUI)</th>
-              <th>OBS Studio 33</th>
-              <th>Clipchamp / Separate Editor</th>
+              <th>Metric</th>
+              <th>SKIVE (Safe Rust + GPUI)</th>
+              <th>Clipchamp (WebView2)</th>
+              <th>Avidemux (Legacy Qt)</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>Replay Buffer &amp; Clip Save</td>
-              <td class="good">Up to 900s+ &middot; Custom F9 (Last Ns or Full) + Auto-Start</td>
-              <td>900s dumps full 2.6 GB file every press</td>
-              <td>No built-in capture</td>
+              <td>Cold Startup &amp; File Open</td>
+              <td class="good">&lt; 40 ms (&lt; 2 ms MP4 probe)</td>
+              <td>4,200 ms</td>
+              <td>900 ms</td>
             </tr>
             <tr>
-              <td>Anti-Cheat &amp; GPU Capture</td>
-              <td class="good">DXGI Zero-Hook + AMF/NVENC/QSV + Self-Healing Watchdog</td>
-              <td>DLL Game Capture hooks break on updates</td>
-              <td>N/A</td>
+              <td>VRAM / RAM Cap (4K Scrub)</td>
+              <td class="good">48 MiB Strict Bounded LRU</td>
+              <td>950 &ndash; 1,800 MB</td>
+              <td>140 MB</td>
             </tr>
             <tr>
-              <td>Per-App Multi-Track Audio</td>
-              <td class="good">Native WASAPI Process Loopback (6 Stems + Live VU)</td>
-              <td>Beta per-app capture</td>
-              <td>Single mixed track</td>
+              <td>Timeline Preview</td>
+              <td class="good">120 FPS Filmstrip + Real RMS Waveforms</td>
+              <td>60 FPS DOM / WebView</td>
+              <td>No multi-clip timeline</td>
             </tr>
             <tr>
-              <td>Clip &rarr; Lossless Trim Loop</td>
-              <td class="good">1-Click Clips Library &rarr; &lt;2 ms Open &rarr; &lt;1s Stream-Copy</td>
-              <td>Must open another app to trim</td>
-              <td>Always re-encodes (slow)</td>
+              <td>A&ndash;B Trim &amp; Keyframe Snap</td>
+              <td class="good">Yes (1-Click A&ndash;B + Magnet Snap)</td>
+              <td>No keyframe index</td>
+              <td>Yes (Legacy UI)</td>
             </tr>
             <tr>
-              <td>Idle UI Overhead (Preview Off)</td>
-              <td class="good">0% GPU / System Tray Background</td>
-              <td>Qt + 3D compositor always running</td>
-              <td>950 &ndash; 1,800 MB WebView2 RAM</td>
+              <td>Lossless Stream Save</td>
+              <td class="good">Single-Pass Zero-Copy (&lt; 1s)</td>
+              <td>No (Always re-encodes)</td>
+              <td>Yes</td>
             </tr>
           </tbody>
         </table>
@@ -717,7 +700,7 @@
 
   <footer>
     <div class="container">
-      SKIVE Studio &middot; All-in-One Windows Capture, Replay Buffer &amp; Lossless Editor in 100% Safe Rust &amp; GPUI.
+      SKIVE Video Editor &middot; Built in 100% Safe Rust &amp; GPUI for Windows &amp; macOS.
     </div>
   </footer>
 
@@ -791,7 +774,7 @@
     }
 
     let releaseMeta = {
-      version: 'v0.2.1',
+      version: 'v0.1.0',
       repo: 'PMiguelP/skive',
       windows_url: 'https://github.com/PMiguelP/skive/releases/download/v0.0.5/skive-v0.0.5-windows-x64.exe',
       macos_url: 'https://github.com/PMiguelP/skive/releases/download/v0.0.5/skive-v0.0.5-macos.zip'

@@ -39,11 +39,6 @@ Every contribution (human or agent) must uphold these invariants.
   2. While decoding the exact target in a single coalesced background worker, immediately display the nearest cached frame or matching filmstrip thumbnail (zero black flash, zero lag).
   3. Never spawn more than one concurrent scrub-decode worker; coalesce intermediate drags to the latest cursor position.
 - **Zero-copy lossless export first:** Preserve `ExportPreset::LosslessFast` (`-c copy`) as the default export path.
-- **Windows-First All-in-One Capture & Replay Buffer (`src/capture/`):**
-  - `GopReplayBuffer` enforces **dual budgets** (`max_duration_secs` up to 900s+ AND `max_ram_mb` ceiling) with O(1) `VecDeque` eviction, optional NVMe spill ring (`< 64 MiB` RAM), and crash-safe Hybrid MP4 (`fMP4` + `-c copy -movflags +faststart`).
-  - Video capture uses Windows DXGI (`ddagrab`, zero DLL injection, anti-cheat safe) with automatic GPU hardware encoder fallback (`h264_amf` → `h264_nvenc` → `h264_qsv` → `libx264`) and a self-healing watchdog that preserves buffered GOPs across alt-tab/driver resets.
-  - Per-app audio isolation uses Windows `wasapi::AudioClient::new_application_loopback_client` (100% Safe Rust) with hoisted scratch buffers, lock-free `AtomicU32` VU meters, and multi-track AAC muxing (Track 1 Master Mix + Tracks 2–6 isolated stems).
-  - Preview is disabled by default in Capture mode for 0% UI GPU overhead while gaming.
 
 ---
 

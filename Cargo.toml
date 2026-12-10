@@ -1,6 +1,6 @@
 [package]
 name = "skive"
-version = "0.2.1"
+version = "0.1.0"
 edition = "2021"
 repository = "https://github.com/PMiguelP/skive"
 description = "SKIVE — Zero-copy lossless & GPU-accelerated video editor built in Rust + GPUI"
@@ -14,11 +14,6 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 smallvec = "1"
 symphonia = { version = "0.5", features = ["aac", "isomp4", "mp3", "pcm", "wav", "mkv", "vorbis", "flac"] }
-
-[target.'cfg(windows)'.dependencies]
-global-hotkey = "0.7"
-tray-icon = "0.21"
-wasapi = "0.17"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
