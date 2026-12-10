@@ -18,6 +18,26 @@
       --dim: #71717a;
       --signal: #ff3b30;
       --signal-glow: rgba(255, 59, 48, 0.22);
+      --nav-bg: rgba(0, 0, 0, 0.82);
+      --cta-bg: #ffffff;
+      --cta-hover: #e4e4e7;
+      --cta-text: #000000;
+    }
+
+    [data-theme="light"] {
+      --bg: #f4f4f5;
+      --surface: #ffffff;
+      --surface-2: #ececef;
+      --surface-3: #e4e4e7;
+      --border: #e4e4e7;
+      --border-hi: #d4d4d8;
+      --text: #09090b;
+      --muted: #52525b;
+      --dim: #71717a;
+      --nav-bg: rgba(255, 255, 255, 0.86);
+      --cta-bg: #09090b;
+      --cta-hover: #27272a;
+      --cta-text: #ffffff;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -32,6 +52,12 @@
       line-height: 1.5;
       -webkit-font-smoothing: antialiased;
       overflow-x: hidden;
+      transition: background-color 0.16s ease, color 0.16s ease;
+    }
+    [data-theme="light"] body {
+      background:
+        radial-gradient(ellipse 80% 40% at 50% -10%, rgba(255, 59, 48, 0.06), transparent 60%),
+        var(--bg);
     }
 
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
@@ -43,7 +69,7 @@
       position: sticky;
       top: 0;
       z-index: 50;
-      background: rgba(0, 0, 0, 0.82);
+      background: var(--nav-bg);
       backdrop-filter: blur(18px);
       -webkit-backdrop-filter: blur(18px);
       border-bottom: 1px solid var(--border);
@@ -100,22 +126,20 @@
     }
     .btn:active { transform: translateY(1px); }
     .btn-white {
-      background: #ffffff;
-      color: #000000;
-      box-shadow: 0 0 28px rgba(255, 255, 255, 0.14);
+      background: var(--cta-bg);
+      color: var(--cta-text);
+      box-shadow: 0 0 28px rgba(0, 0, 0, 0.14);
     }
     .btn-white:hover {
-      background: #e4e4e7;
-      box-shadow: 0 0 36px rgba(255, 255, 255, 0.22);
+      background: var(--cta-hover);
     }
     .btn-ghost {
-      background: rgba(255, 255, 255, 0.03);
-      color: #ffffff;
+      background: transparent;
+      color: var(--text);
       border-color: var(--border-hi);
     }
     .btn-ghost:hover {
-      border-color: #ffffff;
-      background: rgba(255, 255, 255, 0.07);
+      border-color: var(--text);
     }
     .btn-sm { padding: 8px 16px; font-size: 0.74rem; }
 
@@ -560,7 +584,7 @@
       font-size: clamp(1.9rem, 3.2vw, 2.7rem);
       font-weight: 800;
       letter-spacing: -0.04em;
-      color: #ffffff;
+      color: var(--text);
       line-height: 1.05;
       margin-bottom: 6px;
     }
@@ -608,7 +632,7 @@
       background: var(--surface);
       transition: background 0.16s ease;
     }
-    .cell:hover { background: #0e0e11; }
+    .cell:hover { background: var(--surface-2); }
     .cell-num {
       font-size: 0.72rem;
       color: var(--dim);
@@ -620,7 +644,7 @@
     code {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-size: 0.84em;
-      color: #ffffff;
+      color: var(--text);
       background: var(--surface-2);
       padding: 1px 5px;
       border-radius: 2px;
@@ -641,10 +665,10 @@
       text-transform: uppercase;
       letter-spacing: 0.1em;
       color: var(--dim);
-      background: #000000;
+      background: var(--surface-2);
     }
     tr:last-child td { border-bottom: none; }
-    .win { color: #ffffff; font-weight: 700; }
+    .win { color: var(--text); font-weight: 700; }
     .lose { color: #71717a; }
 
     /* Modal */
@@ -719,6 +743,7 @@
         <a href="#architecture">Engine</a>
         <a href="#benchmarks">Benchmarks</a>
         <a href="#security">Security</a>
+        <button class="btn btn-ghost btn-sm" id="theme-toggle" onclick="toggleSiteTheme()">Light</button>
         <button class="btn btn-white btn-sm" onclick="startDownload('windows')">Download</button>
       </div>
     </div>
@@ -952,9 +977,9 @@
           <p>Every binary is compiled publicly on GitHub Actions with <code>SHA256SUMS.txt</code> and cryptographic GitHub Build Provenance Attestations.</p>
         </div>
         <div class="cell">
-          <div class="cell-num mono">SIGNPATH FOUNDATION</div>
-          <h3>Transparent Code Signing</h3>
-          <p>Free code signing provided by <a href="https://signpath.io/" target="_blank" rel="noopener" style="text-decoration:underline;color:#ffffff;">SignPath.io</a>, certificate by <a href="https://signpath.org/" target="_blank" rel="noopener" style="text-decoration:underline;color:#ffffff;">SignPath Foundation</a>. Read our <a href="https://github.com/PMiguelP/skive/blob/main/SECURITY.md" target="_blank" rel="noopener" style="text-decoration:underline;color:#ffffff;">Security &amp; Privacy Policy</a>.</p>
+          <div class="cell-num mono">100% OPEN SOURCE</div>
+          <h3>Reproducible &amp; Auditable</h3>
+          <p>MIT licensed with Windows PE hardening (<code>CFG</code>, <code>DEP</code>, <code>ASLR</code>, <code>CET</code>) and full network/subprocess disclosure. Read our <a href="https://github.com/PMiguelP/skive/blob/main/SECURITY.md" target="_blank" rel="noopener" style="text-decoration:underline;color:var(--text);">Security &amp; Privacy Policy</a>.</p>
         </div>
       </div>
     </section>
@@ -988,6 +1013,24 @@
   </div>
 
   <script>
+    // --- Dark / Light Theme Switch (Dark Default, Video Canvas Always Black) ---
+    function applySiteTheme(mode) {
+      const root = document.documentElement;
+      if (mode === 'light') {
+        root.setAttribute('data-theme', 'light');
+        document.getElementById('theme-toggle').textContent = 'Dark';
+      } else {
+        root.removeAttribute('data-theme');
+        document.getElementById('theme-toggle').textContent = 'Light';
+      }
+    }
+    function toggleSiteTheme() {
+      const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+      localStorage.setItem('skive_theme', next);
+      applySiteTheme(next);
+    }
+    applySiteTheme(localStorage.getItem('skive_theme') || 'dark');
+
     // --- 1:1 Interactive SKIVE 60FPS Canvas + Timeline Simulator ---
     const DURATION = 45.0;
     let simTime = 12.15;

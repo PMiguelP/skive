@@ -10,7 +10,10 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -103,6 +106,71 @@ impl AssetSource for EmbeddedAssets {
     }
 }
 
+static DARK_MODE: AtomicBool = AtomicBool::new(true);
+
+#[derive(Clone, Copy)]
+struct UiTheme {
+    bg: u32,
+    surface: u32,
+    surface_alt: u32,
+    surface_hover: u32,
+    border: u32,
+    border_hi: u32,
+    text: u32,
+    text_sec: u32,
+    text_muted: u32,
+    cta_bg: u32,
+    cta_hover: u32,
+    cta_text: u32,
+    active_bg: u32,
+}
+
+impl UiTheme {
+    const fn dark() -> Self {
+        Self {
+            bg: 0x000000,
+            surface: 0x0A0A0B,
+            surface_alt: 0x121214,
+            surface_hover: 0x1C1C1F,
+            border: 0x1C1C1F,
+            border_hi: 0x2E2E33,
+            text: 0xFFFFFF,
+            text_sec: 0xD4D4D8,
+            text_muted: 0x71717A,
+            cta_bg: 0xFFFFFF,
+            cta_hover: 0xE4E4E7,
+            cta_text: 0x000000,
+            active_bg: 0xFFFFFF1C,
+        }
+    }
+
+    const fn light() -> Self {
+        Self {
+            bg: 0xF4F4F5,
+            surface: 0xFFFFFF,
+            surface_alt: 0xECECEF,
+            surface_hover: 0xE4E4E7,
+            border: 0xE4E4E7,
+            border_hi: 0xD4D4D8,
+            text: 0x09090B,
+            text_sec: 0x27272A,
+            text_muted: 0x71717A,
+            cta_bg: 0x09090B,
+            cta_hover: 0x27272A,
+            cta_text: 0xFFFFFF,
+            active_bg: 0x09090B14,
+        }
+    }
+
+    fn current() -> Self {
+        if DARK_MODE.load(Ordering::Relaxed) {
+            Self::dark()
+        } else {
+            Self::light()
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DrawerTab {
     Media,
@@ -157,6 +225,7 @@ struct SkiveEditor {
     // Live Auto-Updater State
     available_update: Option<AvailableUpdate>,
     is_updating: bool,
+    dark_mode: bool,
 
     last_tick: Instant,
     measured_fps: f64,
@@ -205,6 +274,7 @@ impl SkiveEditor {
             last_export: None,
             available_update: None,
             is_updating: false,
+            dark_mode: true,
             last_tick: Instant::now(),
             measured_fps: 120.0,
         };
@@ -1134,7 +1204,14 @@ impl SkiveEditor {
         cx.notify();
     }
 
+    fn toggle_theme(&mut self, cx: &mut Context<Self>) {
+        self.dark_mode = !self.dark_mode;
+        DARK_MODE.store(self.dark_mode, Ordering::Relaxed);
+        cx.notify();
+    }
+
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = UiTheme::current();
         let left_pad = if cfg!(target_os = "macos") {
             px(80.)
         } else {
@@ -1156,9 +1233,9 @@ impl SkiveEditor {
             .w_full()
             .pl(left_pad)
             .pr_4()
-            .bg(rgb(0x0A0A0B))
+            .bg(rgb(t.surface))
             .border_b_1()
-            .border_color(rgb(0x1C1C1F))
+            .border_color(rgb(t.border))
             .flex()
             .items_center()
             .justify_between()
@@ -1173,7 +1250,7 @@ impl SkiveEditor {
                         div()
                             .text_sm()
                             .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(0xFFFFFF))
+                            .text_color(rgb(t.text))
                             .child("SKIVE"),
                     )
                     .child(icon_only_btn(
@@ -1189,13 +1266,13 @@ impl SkiveEditor {
                         div()
                             .h(px(16.))
                             .w(px(1.))
-                            .bg(rgb(0x1F1F23)),
+                            .bg(rgb(t.border_hi)),
                     )
                     .child(
                         div()
                             .text_xs()
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(0xE4E4E7))
+                            .text_color(rgb(t.text_sec))
                             .child(title),
                     )
                     .when_some(media_dim, |el, dim| {
@@ -1251,6 +1328,23 @@ impl SkiveEditor {
                                 ),
                         )
                     })
+                    .child(
+                        div()
+                            .id("btn-toggle-theme")
+                            .px_2p5()
+                            .py_1()
+                            .rounded(px(4.))
+                            .bg(rgb(t.surface_alt))
+                            .border_1()
+                            .border_color(rgb(t.border_hi))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(rgb(t.surface_hover)))
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(t.text_sec))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_theme(cx)))
+                            .child(if self.dark_mode { "Light" } else { "Dark" }),
+                    )
                     .child(icon_label_btn(
                         "btn-open",
                         "icons/folder.svg",
@@ -1264,26 +1358,26 @@ impl SkiveEditor {
                             .px_3()
                             .py_1p5()
                             .rounded(px(4.))
-                            .bg(rgb(0xFFFFFF))
+                            .bg(rgb(t.cta_bg))
                             .border_1()
-                            .border_color(rgb(0xFFFFFF))
+                            .border_color(rgb(t.cta_bg))
                             .flex()
                             .items_center()
                             .gap_1p5()
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(0xE4E4E7)))
+                            .hover(move |s| s.bg(rgb(t.cta_hover)))
                             .on_click(cx.listener(|this, _, _, cx| this.trigger_export(cx)))
                             .child(
                                 svg()
                                     .path("icons/export.svg")
                                     .size(px(13.))
-                                    .text_color(rgb(0x000000)),
+                                    .text_color(rgb(t.cta_text)),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(rgb(0x000000))
+                                    .text_color(rgb(t.cta_text))
                                     .child(if self.is_busy { "Saving…" } else { "Save Video" }),
                             ),
                     ),
@@ -1291,6 +1385,7 @@ impl SkiveEditor {
     }
 
     fn render_left_rail_and_drawer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = UiTheme::current();
         let active_group = self.timeline.active_selection_group();
         let has_overlays = !self.timeline.overlays.is_empty();
 
@@ -1298,14 +1393,14 @@ impl SkiveEditor {
             .h_full()
             .flex()
             .flex_row()
-            // Slim Olive Hardware 46px Icon Rail
+            // Slim Hardware 46px Icon Rail
             .child(
                 div()
                     .w(px(46.))
                     .h_full()
-                    .bg(rgb(0x0A0A0B))
+                    .bg(rgb(t.surface))
                     .border_r_1()
-                    .border_color(rgb(0x1C1C1F))
+                    .border_color(rgb(t.border))
                     .py_3()
                     .flex()
                     .flex_col()
@@ -1719,17 +1814,18 @@ impl SkiveEditor {
         let vol_bounds_cell = self.volume_bar_bounds.clone();
         let eff_vol = if self.muted { 0.0 } else { self.volume };
 
+        let t = UiTheme::current();
         div()
             .flex_1()
             .h_full()
-            .bg(rgb(0x000000))
+            .bg(rgb(t.bg))
             .px_4()
             .pt_3()
             .pb_3()
             .flex()
             .flex_col()
             .gap_2p5()
-            // 1. Matte Charcoal Cinema Monitor + Quiet Hardware HUD
+            // 1. Cinema Monitor (always dark #080809 around video frame for accurate color contrast)
             .child(
                 div()
                     .id("video-preview-stage")
@@ -1739,9 +1835,9 @@ impl SkiveEditor {
                     .bg(rgb(0x080809))
                     .border_1()
                     .border_color(if self.is_playing {
-                        rgb(0xFFFFFF)
+                        rgb(t.cta_bg)
                     } else {
-                        rgb(0x1C1C1F)
+                        rgb(t.border_hi)
                     })
                     .drag_over::<ExternalPaths>(|style, _, _, _| {
                         style
@@ -2114,11 +2210,11 @@ impl SkiveEditor {
                                     .w(px(40.))
                                     .h(px(30.))
                                     .rounded(px(4.))
-                                    .bg(rgb(0xFFFFFF))
+                                    .bg(rgb(t.cta_bg))
                                     .border_1()
-                                    .border_color(rgb(0xFFFFFF))
+                                    .border_color(rgb(t.cta_bg))
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(0xE4E4E7)))
+                                    .hover(move |s| s.bg(rgb(t.cta_hover)))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -2133,7 +2229,7 @@ impl SkiveEditor {
                                                 "icons/play.svg"
                                             })
                                             .size(px(14.))
-                                            .text_color(rgb(0x000000)),
+                                            .text_color(rgb(t.cta_text)),
                                     ),
                             )
                             .child(skip_pill_btn(
@@ -2235,22 +2331,23 @@ impl SkiveEditor {
         let has_ab_range =
             !self.timeline.is_empty() && (in_pt > 0.05 || out_pt < total_dur - 0.05);
 
+        let t = UiTheme::current();
         div()
             .h(px(230.))
             .w_full()
-            .bg(rgb(0x0A0A0B))
+            .bg(rgb(t.surface))
             .border_t_1()
-            .border_color(rgb(0x1C1C1F))
+            .border_color(rgb(t.border))
             .flex()
             .flex_col()
-            // 1. Matte Timeline Action Strip (Split, A-B Trim, Delete, Undo, Magnet, Zoom)
+            // 1. Timeline Action Strip (Split, A-B Trim, Delete, Undo, Magnet, Zoom)
             .child(
                 div()
                     .h(px(40.))
                     .w_full()
                     .px_4()
                     .border_b_1()
-                    .border_color(rgb(0x161619))
+                    .border_color(rgb(t.border))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -3036,6 +3133,7 @@ fn icon_only_btn(
     active: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let t = UiTheme::current();
     div()
         .id(id)
         .w(px(28.))
@@ -3043,25 +3141,25 @@ fn icon_only_btn(
         .rounded(px(4.))
         .cursor_pointer()
         .bg(if active {
-            rgba(0xFFFFFF1C)
+            rgba(t.active_bg)
         } else {
-            rgb(0x121214)
+            rgb(t.surface_alt)
         })
         .border_1()
         .border_color(if active {
-            rgb(0x52525B)
+            rgb(t.border_hi)
         } else {
-            rgb(0x242428)
+            rgb(t.border)
         })
-        .hover(|s| s.bg(rgb(0x18181B)))
+        .hover(move |s| s.bg(rgb(t.surface_hover)))
         .flex()
         .items_center()
         .justify_center()
         .on_click(on_click)
         .child(svg().path(icon_path).size(px(14.)).text_color(if active {
-            rgb(0xFFFFFF)
+            rgb(t.text)
         } else {
-            rgb(0xD4D4D8)
+            rgb(t.text_sec)
         }))
 }
 
@@ -3072,6 +3170,7 @@ fn icon_label_btn(
     accent: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let t = UiTheme::current();
     div()
         .id(id)
         .px_2p5()
@@ -3079,34 +3178,34 @@ fn icon_label_btn(
         .rounded(px(4.))
         .cursor_pointer()
         .bg(if accent {
-            rgba(0xFFFFFF1C)
+            rgba(t.active_bg)
         } else {
-            rgb(0x121214)
+            rgb(t.surface_alt)
         })
         .border_1()
         .border_color(if accent {
-            rgb(0x52525B)
+            rgb(t.border_hi)
         } else {
-            rgb(0x242428)
+            rgb(t.border)
         })
-        .hover(|s| s.bg(rgb(0x18181B)))
+        .hover(move |s| s.bg(rgb(t.surface_hover)))
         .flex()
         .items_center()
         .gap_1p5()
         .on_click(on_click)
         .child(svg().path(icon_path).size(px(13.)).text_color(if accent {
-            rgb(0xFFFFFF)
+            rgb(t.text)
         } else {
-            rgb(0xD4D4D8)
+            rgb(t.text_sec)
         }))
         .child(
             div()
                 .text_xs()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(if accent {
-                    rgb(0xFFFFFF)
+                    rgb(t.text)
                 } else {
-                    rgb(0xE4E4E7)
+                    rgb(t.text_sec)
                 })
                 .child(label),
         )
@@ -3118,6 +3217,7 @@ fn compact_transport_btn(
     active: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let t = UiTheme::current();
     div()
         .id(id)
         .px_2()
@@ -3125,17 +3225,17 @@ fn compact_transport_btn(
         .rounded(px(4.))
         .cursor_pointer()
         .bg(if active {
-            rgba(0xFFFFFF22)
+            rgba(t.active_bg)
         } else {
-            rgb(0x121214)
+            rgb(t.surface_alt)
         })
         .border_1()
         .border_color(if active {
-            rgb(0x52525B)
+            rgb(t.border_hi)
         } else {
-            rgb(0x242428)
+            rgb(t.border)
         })
-        .hover(|s| s.bg(rgb(0x18181B)))
+        .hover(move |s| s.bg(rgb(t.surface_hover)))
         .flex()
         .items_center()
         .justify_center()
@@ -3145,9 +3245,9 @@ fn compact_transport_btn(
                 .text_xs()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(if active {
-                    rgb(0xFFFFFF)
+                    rgb(t.text)
                 } else {
-                    rgb(0xD4D4D8)
+                    rgb(t.text_sec)
                 })
                 .child(label),
         )
@@ -3160,16 +3260,17 @@ fn skip_pill_btn(
     icon_first: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let t = UiTheme::current();
     div()
         .id(id)
         .px_2()
         .h(px(28.))
         .rounded(px(4.))
-        .bg(rgb(0x141417))
+        .bg(rgb(t.surface_alt))
         .border_1()
-        .border_color(rgb(0x27272A))
+        .border_color(rgb(t.border_hi))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(0x1C1C1F)))
+        .hover(move |s| s.bg(rgb(t.surface_hover)))
         .flex()
         .items_center()
         .gap_1()
@@ -3179,17 +3280,17 @@ fn skip_pill_btn(
                 svg()
                     .path(icon_path)
                     .size(px(12.))
-                    .text_color(rgb(0xD4D4D8)),
+                    .text_color(rgb(t.text_sec)),
             )
-            .child(div().text_xs().text_color(rgb(0xFFFFFF)).child(label))
+            .child(div().text_xs().text_color(rgb(t.text)).child(label))
         })
         .when(!icon_first, |el| {
-            el.child(div().text_xs().text_color(rgb(0xFFFFFF)).child(label))
+            el.child(div().text_xs().text_color(rgb(t.text)).child(label))
                 .child(
                     svg()
                         .path(icon_path)
                         .size(px(12.))
-                        .text_color(rgb(0xD4D4D8)),
+                        .text_color(rgb(t.text_sec)),
                 )
         })
 }
@@ -3200,6 +3301,7 @@ fn rail_tab_btn(
     active: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let t = UiTheme::current();
     div()
         .id(id)
         .w(px(32.))
@@ -3207,19 +3309,19 @@ fn rail_tab_btn(
         .rounded(px(5.))
         .cursor_pointer()
         .bg(if active {
-            rgba(0xFFFFFF1C)
+            rgba(t.active_bg)
         } else {
             gpui::transparent_black().into()
         })
-        .hover(|s| s.bg(rgb(0x121214)))
+        .hover(move |s| s.bg(rgb(t.surface_alt)))
         .flex()
         .items_center()
         .justify_center()
         .on_click(on_click)
         .child(svg().path(icon_path).size(px(16.)).text_color(if active {
-            rgb(0xFFFFFF)
+            rgb(t.text)
         } else {
-            rgb(0x71717A)
+            rgb(t.text_muted)
         }))
 }
 
@@ -3343,8 +3445,8 @@ impl Render for SkiveEditor {
                 }
             }))
             .size_full()
-            .bg(rgb(0x000000))
-            .text_color(rgb(0xFFFFFF))
+            .bg(rgb(UiTheme::current().bg))
+            .text_color(rgb(UiTheme::current().text))
             .flex()
             .flex_col()
             .child(self.render_header(cx))
