@@ -14,8 +14,8 @@ To make code review straightforward, every external network call and OS subproce
 
 | Purpose | Trigger | Target / Tool | Security Controls |
 | --- | --- | --- | --- |
-| Update check | Optional check on launch | `https://api.github.com/repos/PMiguelP/skive/releases/latest` | Read-only JSON metadata over HTTPS; release binary downloads are restricted strictly to `https://github.com/` and `https://objects.githubusercontent.com/`. |
-| Optional FFmpeg helper (Windows) | Only if `ffmpeg.exe` is not already installed on `PATH` and user exports/decodes | `https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip` | Extracts only `ffmpeg.exe` into `%LOCALAPPDATA%\Skive\bin`. Users may install FFmpeg manually via `winget install Gyan.FFmpeg` instead. |
+| Update check | Optional check on launch | `https://api.github.com/repos/PMiguelP/skive/releases/latest` | Read-only JSON metadata over HTTPS. On Windows, clicking Update opens the official GitHub Release page in your browser (zero `.cmd` / `cmd.exe` self-swapper). |
+| Optional FFmpeg helper (Windows) | Only if `ffmpeg.exe` is not already installed on `PATH` and user exports/decodes | `https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip` | Uses built-in Windows `curl.exe` + `tar.exe` (zero PowerShell / `Invoke-WebRequest`) to extract `ffmpeg.exe` into `%LOCALAPPDATA%\Skive\bin`. Users may also install via `winget install Gyan.FFmpeg`. |
 | Local media decoding & export | User opens or exports a local video file | Local `ffmpeg`/`ffprobe`/`ffplay` or OS-native media APIs (Windows WPF `MediaPlayer` / Shell metadata, macOS `AVFoundation`) | Static, hardcoded helper invocations; all user file paths are passed strictly via process arguments or environment variables (never interpolated into shell strings). |
 
 ## Build Integrity & Verification
@@ -29,15 +29,9 @@ Every official SKIVE binary published on [GitHub Releases](https://github.com/PM
 gh attestation verify skive-v0.2.2-windows-x64.exe --repo PMiguelP/skive
 ```
 
-## Windows Code Signing Policy
+## Release Integrity & Verification Policy
 
-Free code signing is provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-### Roles & Trust Model
-* **Committers & Reviewers:** Repository maintainers of `PMiguelP/skive`.
-* **Approvers:** Project owner (`PMiguelP`).
-* **Build Environment:** Only unmodified release binaries produced by `.github/workflows/release.yml` on GitHub-hosted runners (`windows-latest`) are submitted for signing.
-* **Signed Artifacts:** Only the official SKIVE Windows release executable (`skive-<version>-windows-x64.exe`) built from this repository is signed. No third-party binaries are submitted for signing.
+Official Windows and macOS releases are built exclusively from this public repository on GitHub-hosted runners (`.github/workflows/release.yml`) with Windows PE hardening (`CFG`, `DEP`, `ASLR`, `CET`), `SHA256SUMS.txt`, and SLSA Build Provenance Attestations.
 
 ## Privacy Policy
 

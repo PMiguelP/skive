@@ -20,11 +20,10 @@ cargo run --release
 
 *(On Windows, you can pre-install FFmpeg via `winget install Gyan.FFmpeg`; if missing, SKIVE can fetch the official Gyan.dev `ffmpeg.exe` release into `%LOCALAPPDATA%\Skive\bin` for lossless cutting and export.)*
 
-## Security, Privacy & Code Signing
-* **100% Safe Rust & Local-First:** `#![forbid(unsafe_code)]`, no script/plugin/DLL injection, no process hooking, no background services, and zero telemetry or analytics.
-* **Verifiable Builds:** Every release is compiled directly on GitHub Actions and includes `SHA256SUMS.txt` plus cryptographic **GitHub Build Provenance Attestations** (SLSA).
-* **Code Signing:** Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-* See [SECURITY.md](SECURITY.md) for our full Code Signing Policy, Privacy Policy, and external network/subprocess disclosure.
+## Security, Privacy & Build Integrity
+* **100% Safe Rust & Local-First:** `#![forbid(unsafe_code)]`, no script/plugin/DLL injection, no `cmd.exe` self-updater, no PowerShell downloader, no background services, and zero telemetry or analytics.
+* **Verifiable Builds:** Every release is compiled directly on GitHub Actions with Windows PE hardening (`CFG`, `DEP`, `ASLR`, `CET`), `SHA256SUMS.txt`, and cryptographic **GitHub Build Provenance Attestations** (SLSA).
+* See [SECURITY.md](SECURITY.md) for our Privacy Policy and full external network/subprocess disclosure.
 
 ## License
 MIT — see [LICENSE](LICENSE).

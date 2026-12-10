@@ -213,68 +213,32 @@ pub fn check_for_update() -> Option<AvailableUpdate> {
     None
 }
 
-/// Downloads and installs the new release binary in-place (Windows `.exe` self-swap & macOS atomic rename),
-/// or opens the release download page if no direct binary URL is attached.
+/// Downloads and installs the new release binary on macOS (atomic rename),
+/// or opens the official GitHub Release page on Windows (zero `.cmd` / `cmd.exe` self-swap heuristics).
 pub fn download_and_apply_update(update: &AvailableUpdate) -> Result<ApplyOutcome> {
-    let Some(bin_url) = update
-        .binary_url
-        .as_deref()
-        .filter(|url| is_trusted_download_url(url))
-    else {
-        return Ok(ApplyOutcome::OpenBrowser(update.page_url.clone()));
-    };
-
-    let current_exe = std::env::current_exe().context("Cannot locate running executable")?;
-    let curl_bin = if cfg!(target_os = "windows") {
-        "curl.exe"
-    } else {
-        "curl"
-    };
-
     #[cfg(target_os = "windows")]
     {
-        let dl_exe = cache_dir().join(format!("skive-{}-update.exe", update.tag));
-        let _ = fs::remove_file(&dl_exe);
-
-        let mut cmd = Command::new(curl_bin);
-        configure_no_window(&mut cmd);
-        let status = cmd
-            .args(["-fL", "--max-time", "120", "-o"])
-            .arg(&dl_exe)
-            .arg(bin_url)
-            .status()
-            .context("Failed to download Windows update")?;
-
-        if !status.success() || !dl_exe.exists() {
-            bail!("Download failed for {bin_url}");
-        }
-
-        // Spawn silent self-updater batch script that waits for exit, swaps .exe, and relaunches
-        let bat_path = cache_dir().join("skive_apply_update.cmd");
-        let script = format!(
-            "@echo off\r\nping 127.0.0.1 -n 2 > nul\r\nmove /Y \"{}\" \"{}\" > nul\r\nstart \"\" \"{}\"\r\ndel \"%~f0\"\r\n",
-            dl_exe.display(),
-            current_exe.display(),
-            current_exe.display()
-        );
-        fs::write(&bat_path, script)?;
-
-        let mut updater_cmd = Command::new("cmd.exe");
-        configure_no_window(&mut updater_cmd);
-        updater_cmd.args(["/C", &bat_path.to_string_lossy()]).spawn()?;
-
-        Ok(ApplyOutcome::Relaunching)
+        return Ok(ApplyOutcome::OpenBrowser(update.page_url.clone()));
     }
 
     #[cfg(target_os = "macos")]
     {
+        let Some(bin_url) = update
+            .binary_url
+            .as_deref()
+            .filter(|url| is_trusted_download_url(url))
+        else {
+            return Ok(ApplyOutcome::OpenBrowser(update.page_url.clone()));
+        };
+
+        let current_exe = std::env::current_exe().context("Cannot locate running executable")?;
         let dl_zip = cache_dir().join(format!("skive-{}-macos.zip", update.tag));
         let extract_dir = cache_dir().join(format!("skive_extract_{}", update.tag));
         let _ = fs::remove_file(&dl_zip);
         let _ = fs::remove_dir_all(&extract_dir);
         fs::create_dir_all(&extract_dir)?;
 
-        let status = Command::new(curl_bin)
+        let status = Command::new("curl")
             .args(["-fL", "--max-time", "120", "-o"])
             .arg(&dl_zip)
             .arg(bin_url)
@@ -307,7 +271,6 @@ pub fn download_and_apply_update(update: &AvailableUpdate) -> Result<ApplyOutcom
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
-        let _ = (current_exe, curl_bin, bin_url);
         Ok(ApplyOutcome::OpenBrowser(update.page_url.clone()))
     }
 }

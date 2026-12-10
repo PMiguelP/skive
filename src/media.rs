@@ -971,54 +971,64 @@ pub fn ensure_ffmpeg_installed() -> Result<PathBuf> {
             .unwrap_or_else(|_| cache_dir().join("bin"));
         fs::create_dir_all(&bin_dir)?;
         let final_exe = bin_dir.join("ffmpeg.exe");
-        let tmp_exe = bin_dir.join("ffmpeg.exe.tmp");
         let tmp_zip = bin_dir.join("ffmpeg_dl.zip");
+        let extract_dir = bin_dir.join("ffmpeg_extract");
+        let _ = fs::remove_file(&tmp_zip);
+        let _ = fs::remove_dir_all(&extract_dir);
+        fs::create_dir_all(&extract_dir)?;
 
-        let ps_install = r#"
-$ErrorActionPreference = 'Stop'
-$url = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip'
-$zip = $env:SKIVE_FFMPEG_ZIP
-$tmp = $env:SKIVE_FFMPEG_TMP
-$dst = $env:SKIVE_FFMPEG_DST
-if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-    & curl.exe -fsSL --retry 2 -o $zip $url
-}
-if (-not (Test-Path $zip) -or ((Get-Item $zip).Length -lt 1000000)) {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
-}
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
-try {
-    $entry = $archive.Entries | Where-Object { $_.FullName -like '*/bin/ffmpeg.exe' } | Select-Object -First 1
-    if (-not $entry) { throw 'ffmpeg.exe not found inside archive' }
-    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp, $true)
-} finally {
-    $archive.Dispose()
-}
-Move-Item -Path $tmp -Destination $dst -Force
-Remove-Item -Path $zip -Force -ErrorAction SilentlyContinue
-"#;
-        let mut cmd = Command::new("powershell.exe");
-        configure_no_window(&mut cmd);
-        let out = cmd
-            .args(["-NoProfile", "-NonInteractive", "-Command", ps_install])
-            .env("SKIVE_FFMPEG_ZIP", &tmp_zip)
-            .env("SKIVE_FFMPEG_TMP", &tmp_exe)
-            .env("SKIVE_FFMPEG_DST", &final_exe)
+        // Download & extract with built-in Windows `curl.exe` + `tar.exe` (zero PowerShell / Invoke-WebRequest!)
+        let mut dl_cmd = Command::new("curl.exe");
+        configure_no_window(&mut dl_cmd);
+        let dl_out = dl_cmd
+            .args([
+                "-fsSL",
+                "--retry",
+                "2",
+                "-o",
+            ])
+            .arg(&tmp_zip)
+            .arg("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip")
             .output()
-            .context("Failed to run Windows FFmpeg auto-installer")?;
+            .context("Failed to run curl.exe for FFmpeg download")?;
+
+        if !dl_out.status.success() || fs::metadata(&tmp_zip).map(|m| m.len()).unwrap_or(0) < 1_000_000 {
+            let _ = fs::remove_file(&tmp_zip);
+            let _ = fs::remove_dir_all(&extract_dir);
+            bail!(
+                "Could not download FFmpeg (install manually via `winget install Gyan.FFmpeg`): {}",
+                String::from_utf8_lossy(&dl_out.stderr).trim()
+            );
+        }
+
+        let mut tar_cmd = Command::new("tar.exe");
+        configure_no_window(&mut tar_cmd);
+        let tar_out = tar_cmd
+            .args(["-xf"])
+            .arg(&tmp_zip)
+            .arg("-C")
+            .arg(&extract_dir)
+            .output()
+            .context("Failed to run tar.exe to extract FFmpeg")?;
 
         let _ = fs::remove_file(&tmp_zip);
-        let _ = fs::remove_file(&tmp_exe);
 
-        if out.status.success() && final_exe.is_file() {
-            return Ok(final_exe);
+        if tar_out.status.success() {
+            if let Ok(entries) = fs::read_dir(&extract_dir) {
+                for entry in entries.flatten() {
+                    let candidate = entry.path().join("bin").join("ffmpeg.exe");
+                    if candidate.is_file() {
+                        let _ = fs::remove_file(&final_exe);
+                        if fs::rename(&candidate, &final_exe).is_ok() && final_exe.is_file() {
+                            let _ = fs::remove_dir_all(&extract_dir);
+                            return Ok(final_exe);
+                        }
+                    }
+                }
+            }
         }
-        bail!(
-            "Could not auto-download FFmpeg (check internet connection): {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+        let _ = fs::remove_dir_all(&extract_dir);
+        bail!("Could not extract ffmpeg.exe — install manually via `winget install Gyan.FFmpeg`");
     }
 
     #[cfg(not(target_os = "windows"))]
