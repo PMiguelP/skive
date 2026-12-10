@@ -3,227 +3,381 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SKIVE — Native 120Hz Video Editor in Rust + GPUI</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='120' height='120' viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Crect x='4' y='4' width='112' height='112' rx='20' fill='%23000000' stroke='%2326262A' stroke-width='4'/%3E%3Cpolygon points='24,30 78,30 34,74 24,74' fill='%23FFFFFF'/%3E%3Cpolygon points='86,46 96,46 96,90 42,90' fill='%2371717A'/%3E%3Cline x1='20' y1='98' x2='100' y2='18' stroke='%23FF3B30' stroke-width='9' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <title>SKIVE — The video editor built for raw speed</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='120' height='120' viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Crect x='4' y='4' width='112' height='112' rx='20' fill='%230F1214' stroke='%232B2E31' stroke-width='4'/%3E%3Cpolygon points='24,30 78,30 34,74 24,74' fill='%23ECEFF1'/%3E%3Cpolygon points='86,46 96,46 96,90 42,90' fill='%235C78E2'/%3E%3Cline x1='20' y1='98' x2='100' y2='18' stroke='%23D85540' stroke-width='9' stroke-linecap='round'/%3E%3C/svg%3E" />
   <style>
     :root {
+      --outer-bg: #080a0c;
+      --hatch: rgba(255, 255, 255, 0.024);
       --bg: #0f1214;
-      --surface: #171a1d;
-      --surface-2: #212427;
-      --border: #2b2e31;
-      --border-hi: #3f4345;
+      --sidebar: #0d1012;
+      --surface: #14181b;
+      --surface-2: #1b2024;
+      --border: #23272b;
+      --border-hi: #32373c;
       --text: #eceff1;
-      --muted: #aeb1b4;
-      --dim: #808486;
+      --muted: #9aa0a6;
+      --dim: #666c72;
+      --red: #d85540;
+      --red-hi: #e56a56;
+      --red-dim: rgba(216, 85, 64, 0.16);
+      --red-border: #5a2c24;
       --blue: #5c78e2;
       --blue-hi: #74ade8;
-      --blue-hover: #70a1ea;
-      --cta-bg: #5c78e2;
-      --cta-hover: #70a1ea;
-      --cta-text: #ffffff;
-      --signal: #D85540;
-      --signal-soft: #d07277;
+      --blue-dim: rgba(92, 120, 226, 0.14);
+      --blue-border: #2f3e74;
     }
 
     [data-theme="light"] {
-      --bg: #eceff1;
+      --outer-bg: #e2e6e9;
+      --hatch: rgba(15, 18, 20, 0.035);
+      --bg: #f6f7f8;
+      --sidebar: #eef0f2;
       --surface: #ffffff;
-      --surface-2: #dfe2e4;
-      --border: #d8dbdd;
-      --border-hi: #cfd1d3;
+      --surface-2: #e7eaed;
+      --border: #d5dade;
+      --border-hi: #bfc6cc;
       --text: #0f1214;
-      --muted: #3f4345;
-      --dim: #585b5e;
+      --muted: #4a5056;
+      --dim: #6c737a;
+      --red: #c94632;
+      --red-hi: #d85540;
+      --red-dim: rgba(201, 70, 50, 0.11);
+      --red-border: #dfa59b;
       --blue: #465db4;
-      --blue-hi: #5171d7;
-      --blue-hover: #5c78e2;
-      --cta-bg: #5171d7;
-      --cta-hover: #465db4;
-      --cta-text: #ffffff;
-      --signal: #D85540;
-      --signal-soft: #d07277;
+      --blue-hi: #5c78e2;
+      --blue-dim: rgba(70, 93, 180, 0.10);
+      --blue-border: #b3c0eb;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
-      background: var(--bg);
+      background-color: var(--outer-bg);
+      background-image: repeating-linear-gradient(
+        -45deg,
+        transparent,
+        transparent 6px,
+        var(--hatch) 6px,
+        var(--hatch) 7px
+      );
       color: var(--text);
-      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
       line-height: 1.55;
       -webkit-font-smoothing: antialiased;
-      transition: background-color 0.14s ease, color 0.14s ease;
+      min-height: 100vh;
     }
 
-    .mono {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-variant-numeric: tabular-nums;
+    .serif {
+      font-family: Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif;
+      font-weight: 400;
     }
+
     a { color: inherit; text-decoration: none; }
 
-    .wrap {
-      max-width: 960px;
+    /* Centered Architectural Frame (delta.dev layout) */
+    .shell {
+      max-width: 1200px;
       margin: 0 auto;
-      padding: 0 24px;
+      min-height: 100vh;
+      display: grid;
+      grid-template-columns: 224px 1fr;
+      background: var(--bg);
+      border-left: 1px solid var(--border);
+      border-right: 1px solid var(--border);
     }
 
-    /* Minimal Top Bar (delta.dev / Zed restraint) */
-    header {
-      height: 60px;
+    /* Left Fixed Editorial Sidebar */
+    aside {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      background: var(--sidebar);
+      border-right: 1px solid var(--border);
       display: flex;
-      align-items: center;
+      flex-direction: column;
       justify-content: space-between;
-      border-bottom: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .side-top {
+      padding: 22px 20px;
     }
     .brand {
       display: flex;
       align-items: center;
       gap: 10px;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
       font-weight: 700;
-      font-size: 0.92rem;
-      letter-spacing: 0.06em;
+      font-size: 1.05rem;
+      letter-spacing: -0.02em;
+      margin-bottom: 26px;
     }
-    .ver {
-      font-size: 0.72rem;
+    .brand-ver {
+      margin-left: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.66rem;
       color: var(--dim);
       font-weight: 500;
     }
-    .nav-links {
+    .side-nav {
       display: flex;
-      align-items: center;
-      gap: 20px;
-      font-size: 0.84rem;
-      color: var(--muted);
+      flex-direction: column;
+      gap: 9px;
+      font-size: 0.72rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
     }
-    .nav-links a:hover { color: var(--text); }
-    .theme-btn {
-      background: transparent;
-      border: 1px solid var(--border-hi);
-      color: var(--muted);
-      border-radius: 5px;
-      padding: 4px 10px;
-      font-size: 0.76rem;
-      cursor: pointer;
-    }
-    .theme-btn:hover { color: var(--text); border-color: var(--text); }
-
-    /* Hero — Quiet, Sharp, Typographic */
-    .hero {
-      padding: 72px 0 44px;
-      max-width: 660px;
-    }
-    .kicker {
-      font-size: 0.75rem;
-      color: var(--dim);
-      margin-bottom: 16px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--signal);
-      display: inline-block;
-    }
-    h1 {
-      font-size: clamp(2.1rem, 4.6vw, 3.25rem);
-      font-weight: 700;
-      letter-spacing: -0.035em;
-      line-height: 1.08;
-      margin-bottom: 16px;
-    }
-    .sub {
-      color: var(--muted);
-      font-size: 1.04rem;
-      margin-bottom: 28px;
-    }
-    .actions {
+    .side-nav a {
       display: flex;
       align-items: center;
       gap: 10px;
+      color: var(--muted);
+      transition: color 0.12s ease;
+    }
+    .side-nav a:hover { color: var(--text); }
+    .nav-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      border: 1px solid var(--dim);
+      flex-shrink: 0;
+    }
+    .side-nav a.active .nav-dot {
+      border-color: var(--red);
+      box-shadow: 0 0 8px rgba(216, 85, 64, 0.55);
+    }
+    .nav-pill {
+      padding: 2px 6px;
+      border-radius: 2px;
+      background: var(--red);
+      color: #ffffff;
+      font-weight: 700;
+    }
+
+    /* Subtle Vertical Signal-Graph Lines in Empty Sidebar Space */
+    .side-trace {
+      flex: 1;
+      padding: 16px 26px;
+      opacity: 0.4;
+      pointer-events: none;
+    }
+
+    .side-footer {
+      height: 44px;
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+    }
+    .side-icon-btn {
+      background: transparent;
+      border: none;
+      border-right: 1px solid var(--border);
+      color: var(--dim);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.86rem;
+      transition: color 0.12s ease, background 0.12s ease;
+    }
+    .side-icon-btn:last-child { border-right: none; }
+    .side-icon-btn:hover { color: var(--text); background: var(--surface); }
+    .side-icon-btn.active { color: var(--red); }
+
+    /* Main Column with Signature Split Red + Blue Top Accent Bar */
+    .main-col {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .split-bar {
+      height: 4px;
+      display: grid;
+      grid-template-columns: 38% 24% 38%;
+      background: var(--bg);
+    }
+    .split-red { background: var(--red); }
+    .split-gap { background: transparent; }
+    .split-blue { background: var(--blue); }
+
+    /* Hero Section */
+    .hero {
+      padding: 58px 48px 46px;
+      text-align: center;
+      border-bottom: 1px solid var(--border);
+      background:
+        radial-gradient(ellipse 55% 40% at 22% 0%, var(--red-dim), transparent 65%),
+        radial-gradient(ellipse 55% 40% at 78% 0%, var(--blue-dim), transparent 65%);
+    }
+    .hero-kicker {
+      font-size: 0.74rem;
+      font-style: italic;
+      color: var(--muted);
+      margin-bottom: 14px;
+    }
+    .hero h1 {
+      font-size: clamp(2.1rem, 4.4vw, 3.2rem);
+      line-height: 1.1;
+      letter-spacing: -0.02em;
+      color: var(--text);
+      margin-bottom: 16px;
+    }
+    .hero-sub {
+      max-width: 560px;
+      margin: 0 auto 28px;
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+    .hero-actions {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 12px;
       flex-wrap: wrap;
     }
-    .btn {
+    .cta-red {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 16px;
+      border-radius: 3px;
+      border: 1px solid var(--red-hi);
+      background: var(--red);
+      color: #ffffff;
+      font-family: inherit;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.14s ease, transform 0.1s ease;
+    }
+    .cta-red:hover { background: var(--red-hi); }
+    .cta-red:active { transform: translateY(1px); }
+
+    .cta-outline {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 16px;
+      border-radius: 3px;
+      border: 1px solid var(--blue-border);
+      background: var(--blue-dim);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.78rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+    .cta-outline:hover {
+      border-color: var(--blue-hi);
+      background: rgba(92, 120, 226, 0.22);
+    }
+
+    .keycap {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      padding: 10px 18px;
-      border-radius: 6px;
-      font-size: 0.86rem;
-      font-weight: 600;
-      cursor: pointer;
-      border: 1px solid transparent;
-      transition: background 0.12s ease, border-color 0.12s ease;
+      min-width: 19px;
+      height: 19px;
+      padding: 0 5px;
+      border-radius: 2px;
+      font-size: 0.66rem;
+      font-weight: 700;
+      background: rgba(0, 0, 0, 0.24);
+      border: 1px solid rgba(255, 255, 255, 0.28);
     }
-    .btn-primary {
-      background: var(--cta-bg);
-      color: var(--cta-text);
-    }
-    .btn-primary:hover { background: var(--cta-hover); }
-    .btn-secondary {
+    .cta-outline .keycap {
       background: var(--surface);
-      color: var(--text);
-      border-color: var(--border-hi);
-    }
-    .btn-secondary:hover { border-color: var(--text); }
-    .cmd-hint {
-      font-size: 0.78rem;
-      color: var(--dim);
-      margin-left: 6px;
+      border-color: var(--blue-border);
+      color: var(--blue-hi);
     }
 
-    /* Clean 1:1 GPUI Studio Preview */
+    /* Interactive Blueprint Studio Showcase (Red Cut Signal + Blue GPU Engine) */
+    .showcase {
+      padding: 32px 36px 36px;
+      border-bottom: 1px solid var(--border);
+      background:
+        linear-gradient(90deg, var(--border) 1px, transparent 1px) 0 0 / 32px 32px,
+        linear-gradient(0deg, var(--border) 1px, transparent 1px) 0 0 / 32px 32px;
+      background-color: var(--bg);
+    }
+    .pipe-nodes {
+      display: flex;
+      justify-content: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    .node-chip {
+      padding: 5px 11px;
+      font-size: 0.68rem;
+      background: var(--surface);
+      border: 1px solid var(--border-hi);
+      border-radius: 2px;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .node-chip i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+    .node-chip.red { border-color: var(--red-border); color: var(--text); }
+    .node-chip.red i { background: var(--red); }
+    .node-chip.blue { border-color: var(--blue-border); color: var(--text); }
+    .node-chip.blue i { background: var(--blue-hi); }
+
+    /* Live GPUI Studio Frame */
     .studio {
       border: 1px solid var(--border-hi);
-      border-radius: 8px;
+      border-radius: 5px;
       overflow: hidden;
-      background: #0f1214;
+      background: #0b0e10;
       color: #eceff1;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
     }
     .studio-top {
-      height: 40px;
+      height: 38px;
       padding: 0 12px;
-      background: #171a1d;
-      border-bottom: 1px solid #2b2e31;
+      background: #13171a;
+      border-bottom: 1px solid #24292e;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      font-size: 0.72rem;
+      font-size: 0.7rem;
     }
     .s-left, .s-right { display: flex; align-items: center; gap: 10px; }
-    .dots { display: flex; gap: 5px; }
-    .dots i { width: 8px; height: 8px; border-radius: 50%; background: #3f4345; display: block; }
-    .dots i:first-child { background: var(--signal); }
-    .dots i:nth-child(2) { background: #5c78e2; }
+    .s-dots { display: flex; gap: 5px; }
+    .s-dots i { width: 8px; height: 8px; border-radius: 50%; display: block; background: #32373c; }
+    .s-dots i:nth-child(1) { background: #d85540; }
+    .s-dots i:nth-child(2) { background: #5c78e2; }
     .s-save {
       padding: 4px 11px;
-      border-radius: 4px;
-      border: none;
-      background: #5c78e2;
+      border-radius: 3px;
+      border: 1px solid #e56a56;
+      background: #d85540;
       color: #ffffff;
-      font-size: 0.7rem;
+      font-family: inherit;
+      font-size: 0.68rem;
       font-weight: 700;
       cursor: pointer;
     }
-    .s-save:hover { background: #70a1ea; }
+    .s-save:hover { background: #e56a56; }
 
     .stage {
       padding: 14px 16px 10px;
-      background: #0b0e10;
+      background: #090b0d;
       display: flex;
       justify-content: center;
     }
     .canvas-wrap {
       position: relative;
       width: 100%;
-      max-width: 780px;
+      max-width: 760px;
       aspect-ratio: 16 / 9;
-      max-height: 330px;
-      background: #090b0d;
-      border: 1px solid #2b2e31;
-      border-radius: 4px;
+      max-height: 310px;
+      background: #050708;
+      border: 1px solid #24292e;
+      border-radius: 3px;
       overflow: hidden;
     }
     #skive-canvas { width: 100%; height: 100%; display: block; }
@@ -234,20 +388,20 @@
       right: 12px;
       display: flex;
       justify-content: space-between;
-      font-size: 0.68rem;
-      color: #aeb1b4;
+      font-size: 0.66rem;
+      color: #9aa0a6;
       pointer-events: none;
     }
     .toast {
       position: absolute;
       bottom: 10px;
       right: 10px;
-      padding: 6px 10px;
-      border-radius: 4px;
-      background: rgba(15, 18, 20, 0.94);
+      padding: 6px 11px;
+      border-radius: 3px;
+      background: rgba(15, 18, 20, 0.95);
       border: 1px solid #5c78e2;
       color: #eceff1;
-      font-size: 0.7rem;
+      font-size: 0.68rem;
       opacity: 0;
       transform: translateY(4px);
       transition: opacity 0.16s ease, transform 0.16s ease;
@@ -257,55 +411,62 @@
 
     .transport {
       padding: 8px 14px;
-      background: #171a1d;
-      border-top: 1px solid #2b2e31;
-      border-bottom: 1px solid #2b2e31;
+      background: #13171a;
+      border-top: 1px solid #24292e;
+      border-bottom: 1px solid #24292e;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
       flex-wrap: wrap;
-      font-size: 0.72rem;
+      font-size: 0.7rem;
     }
     .t-row { display: flex; align-items: center; gap: 6px; }
     .t-btn {
-      height: 26px;
+      height: 25px;
       padding: 0 9px;
-      border-radius: 4px;
-      border: 1px solid #3f4345;
-      background: #212427;
+      border-radius: 3px;
+      border: 1px solid #32373c;
+      background: #1b2024;
       color: #cfd1d3;
-      font-size: 0.68rem;
+      font-family: inherit;
+      font-size: 0.66rem;
       cursor: pointer;
     }
-    .t-btn:hover { background: #2b2e31; color: #eceff1; }
-    .t-btn.play { width: 38px; background: #5c78e2; color: #ffffff; border-color: #70a1ea; font-weight: 700; }
+    .t-btn:hover { background: #262c31; color: #ffffff; }
+    .t-btn.play {
+      width: 36px;
+      background: #5c78e2;
+      border-color: #74ade8;
+      color: #ffffff;
+      font-weight: 700;
+    }
     .t-btn.play:hover { background: #70a1ea; }
-    .t-btn.active { border-color: #74ade8; color: #74ade8; }
+    .t-btn.active { border-color: #d85540; color: #e56a56; }
 
     .timeline {
-      padding: 10px 14px 14px;
-      background: #121518;
+      padding: 10px 14px 12px;
+      background: #0e1114;
       user-select: none;
     }
     .tl-box {
       position: relative;
-      background: #0f1214;
-      border: 1px solid #2b2e31;
-      border-radius: 4px;
+      background: #090b0d;
+      border: 1px solid #24292e;
+      border-radius: 3px;
       overflow: hidden;
       cursor: ew-resize;
     }
     .tl-ruler {
       height: 22px;
-      background: #171a1d;
-      border-bottom: 1px solid #2b2e31;
+      background: #13171a;
+      border-bottom: 1px solid #24292e;
       display: flex;
       align-items: center;
       justify-content: space-between;
       padding: 0 8px;
-      font-size: 0.62rem;
-      color: #808486;
+      font-size: 0.6rem;
+      color: #6c737a;
       position: relative;
     }
     .kf {
@@ -313,20 +474,19 @@
       bottom: 2px;
       width: 4px;
       height: 4px;
-      background: var(--signal);
+      background: #d85540;
       transform: rotate(45deg);
-      opacity: 0.85;
     }
     .tl-clips {
-      height: 76px;
+      height: 74px;
       padding: 6px;
       display: flex;
       gap: 4px;
     }
     .clip {
       height: 100%;
-      background: #212427;
-      border: 1px solid #3f4345;
+      background: #181d21;
+      border: 1px solid #2e343a;
       border-radius: 3px;
       overflow: hidden;
       display: flex;
@@ -336,9 +496,9 @@
     .clip.selected { border-color: #74ade8; }
     .clip-lbl {
       padding: 2px 6px;
-      font-size: 0.6rem;
-      color: #cfd1d3;
-      border-bottom: 1px solid #2b2e31;
+      font-size: 0.58rem;
+      color: #aeb1b4;
+      border-bottom: 1px solid #24292e;
       display: flex;
       justify-content: space-between;
       white-space: nowrap;
@@ -354,7 +514,7 @@
     .wave i {
       flex: 1;
       background: linear-gradient(180deg, #74ade8 0%, #5c78e2 100%);
-      opacity: 0.78;
+      opacity: 0.82;
       border-radius: 1px;
       min-height: 2px;
     }
@@ -364,7 +524,7 @@
       bottom: 0;
       left: 16%;
       width: 62%;
-      background: rgba(92, 120, 226, 0.14);
+      background: rgba(92, 120, 226, 0.13);
       border-left: 1.5px solid #74ade8;
       border-right: 1.5px solid #74ade8;
       pointer-events: none;
@@ -374,7 +534,8 @@
       top: 0;
       bottom: 0;
       width: 2px;
-      background: var(--signal);
+      background: #d85540;
+      box-shadow: 0 0 10px rgba(216, 85, 64, 0.7);
       pointer-events: none;
       z-index: 5;
     }
@@ -385,203 +546,324 @@
       left: -4px;
       width: 10px;
       height: 8px;
-      background: var(--signal);
+      background: #d85540;
       border-radius: 1px;
     }
 
-    /* Compact Rust Engineering Specs (Zero Fluff) */
-    .specs {
-      margin-top: 56px;
+    /* Editorial Sections (delta.dev rhythm) */
+    .band {
+      padding: 40px 44px;
+      border-bottom: 1px solid var(--border);
+    }
+    .band-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 24px;
+      flex-wrap: wrap;
+      margin-bottom: 28px;
+    }
+    .band-head h2 {
+      font-size: clamp(1.45rem, 2.4vw, 1.9rem);
+      margin-bottom: 8px;
+      color: var(--text);
+    }
+    .band-head p {
+      max-width: 480px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .band-btns {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .mini-btn {
+      padding: 7px 12px;
+      font-size: 0.72rem;
+      border-radius: 2px;
+      border: 1px solid var(--border-hi);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .mini-btn.red { border-color: var(--red-border); background: var(--red-dim); }
+    .mini-btn.blue { border-color: var(--blue-border); background: var(--blue-dim); }
+    .mini-btn:hover { border-color: var(--text); }
+
+    .split-grid {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
       border-top: 1px solid var(--border);
+      border-left: 1px solid var(--border);
     }
-    .spec {
-      padding: 24px 20px 24px 0;
+    .split-cell {
+      padding: 24px;
+      border-right: 1px solid var(--border);
       border-bottom: 1px solid var(--border);
+      background: var(--surface);
     }
-    .spec:nth-child(even) { padding-left: 24px; padding-right: 0; border-left: 1px solid var(--border); }
-    .spec-k {
-      font-size: 0.72rem;
-      color: var(--blue-hi);
-      margin-bottom: 6px;
+    .cell-tag {
+      font-size: 0.68rem;
+      font-style: italic;
+      margin-bottom: 8px;
+      display: block;
     }
-    .spec h2 {
-      font-size: 1rem;
-      font-weight: 600;
-      margin-bottom: 6px;
+    .cell-tag.red { color: var(--red-hi); }
+    .cell-tag.blue { color: var(--blue-hi); }
+    .split-cell h3 {
+      font-size: 1.15rem;
+      margin-bottom: 8px;
+      color: var(--text);
     }
-    .spec p {
-      font-size: 0.88rem;
+    .split-cell p {
+      font-size: 0.78rem;
       color: var(--muted);
     }
     code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.84em;
+      font-size: 0.88em;
       background: var(--surface-2);
       padding: 1px 5px;
-      border-radius: 3px;
+      border-radius: 2px;
       color: var(--text);
     }
 
     footer {
-      padding: 36px 0 48px;
+      padding: 24px 44px;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-size: 0.78rem;
+      font-size: 0.72rem;
       color: var(--dim);
       flex-wrap: wrap;
       gap: 12px;
     }
     footer a:hover { color: var(--text); }
 
-    @media (max-width: 720px) {
-      .specs { grid-template-columns: 1fr; }
-      .spec:nth-child(even) { padding-left: 0; border-left: none; }
-      .cmd-hint { display: none; }
+    @media (max-width: 860px) {
+      .shell { grid-template-columns: 1fr; }
+      aside {
+        position: static;
+        height: auto;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      .side-trace { display: none; }
+      .side-nav { flex-direction: row; flex-wrap: wrap; gap: 14px; }
+      .hero, .showcase, .band, footer { padding-left: 20px; padding-right: 20px; }
+      .split-grid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <header>
-      <a href="#" class="brand">
-        <svg width="24" height="24" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <rect x="4" y="4" width="112" height="112" rx="20" fill="#000000" stroke="#26262A" stroke-width="3"/>
-          <polygon points="24,30 78,30 34,74 24,74" fill="#FFFFFF"/>
-          <polygon points="86,46 96,46 96,90 42,90" fill="#71717A"/>
-          <line x1="20" y1="98" x2="100" y2="18" stroke="#FF3B30" stroke-width="8" stroke-linecap="round"/>
+  <div class="shell">
+    <!-- Left Sidebar (delta.dev style) -->
+    <aside>
+      <div class="side-top">
+        <a href="#" class="brand">
+          <svg width="24" height="24" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="4" y="4" width="112" height="112" rx="20" fill="#0F1214" stroke="#32373C" stroke-width="3"/>
+            <polygon points="24,30 78,30 34,74 24,74" fill="#ECEFF1"/>
+            <polygon points="86,46 96,46 96,90 42,90" fill="#5C78E2"/>
+            <line x1="20" y1="98" x2="100" y2="18" stroke="#D85540" stroke-width="8" stroke-linecap="round"/>
+          </svg>
+          skive
+          <span id="nav-version" class="brand-ver">v0.2.11</span>
+        </a>
+        <nav class="side-nav">
+          <a href="#" class="active"><span class="nav-dot"></span><span class="nav-pill">HOME</span></a>
+          <a href="#preview"><span class="nav-dot"></span>PREVIEW</a>
+          <a href="#engine"><span class="nav-dot"></span>ENGINE</a>
+          <a href="#security"><span class="nav-dot"></span>SECURITY</a>
+          <a href="https://github.com/PMiguelP/skive/releases" target="_blank" rel="noopener"><span class="nav-dot"></span>RELEASES</a>
+          <a href="https://github.com/PMiguelP/skive" target="_blank" rel="noopener"><span class="nav-dot"></span>GITHUB</a>
+        </nav>
+      </div>
+
+      <!-- Subtle Circuit / Keyframe Timeline Trace -->
+      <div class="side-trace" aria-hidden="true">
+        <svg width="100%" height="100%" viewBox="0 0 140 360" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M18 0 V360 M44 40 V360 M72 110 V360 M18 65 L44 92 M44 150 L72 176" stroke="currentColor" stroke-opacity="0.22" stroke-width="1"/>
+          <circle cx="18" cy="65" r="3" fill="#D85540"/>
+          <circle cx="44" cy="92" r="3" fill="#5C78E2"/>
+          <circle cx="44" cy="150" r="3" stroke="currentColor" stroke-opacity="0.45"/>
+          <circle cx="72" cy="176" r="3" fill="#5C78E2"/>
+          <circle cx="18" cy="240" r="3" fill="#D85540"/>
         </svg>
-        SKIVE
-        <span id="nav-version" class="ver mono">v0.2.11</span>
-      </a>
-      <nav class="nav-links">
-        <a href="https://github.com/PMiguelP/skive" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/PMiguelP/skive/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
-        <button class="theme-btn" id="theme-toggle" onclick="toggleSiteTheme()">Light</button>
-      </nav>
-    </header>
+      </div>
 
-    <main>
+      <div class="side-footer">
+        <button class="side-icon-btn" id="btn-light" title="Light Mode" onclick="setSiteTheme('light')">&#9788;</button>
+        <button class="side-icon-btn active" id="btn-dark" title="Dark Mode" onclick="setSiteTheme('dark')">&#9790;</button>
+        <a class="side-icon-btn" href="https://github.com/PMiguelP/skive" target="_blank" rel="noopener" title="GitHub Repository">&lt;/&gt;</a>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-col">
+      <!-- Signature Red + Blue Split Top Bar -->
+      <div class="split-bar" aria-hidden="true">
+        <div class="split-red"></div>
+        <div class="split-gap"></div>
+        <div class="split-blue"></div>
+      </div>
+
+      <!-- Hero -->
       <section class="hero">
-        <div class="kicker mono">
-          <span class="dot"></span>
-          100% Safe Rust &middot; GPUI &middot; <strong id="site-version" style="color:var(--text);">v0.2.11</strong>
-        </div>
-        <h1>Video cutting at 120Hz.</h1>
-        <p class="sub">
-          Zero-copy lossless trimming, a 20&nbsp;MiB GPU frame cache, and hardware export—built natively in Rust with GPUI. No Electron, no accounts, no telemetry.
+        <div class="hero-kicker">100% Safe Rust + GPUI &middot; Release <strong id="site-version" style="color:var(--text);">v0.2.11</strong></div>
+        <h1 class="serif">The video editor built for raw speed</h1>
+        <p class="hero-sub">
+          Cut, scrub, and export at 120Hz with zero re-encoding. Pure-Rust MP4 keyframe indexing, a strict 20&nbsp;MiB GPU frame cache, and hardware NVENC / AMF / VideoToolbox export.
         </p>
-        <div class="actions">
-          <button class="btn btn-primary" onclick="startDownload('windows')">Download for Windows</button>
-          <button class="btn btn-secondary" onclick="startDownload('macos')">macOS (.zip)</button>
-          <span class="cmd-hint mono">or <code>cargo run --release</code></span>
+        <div class="hero-actions">
+          <button class="cta-red" onclick="startDownload('windows')">
+            Download for Windows <span class="keycap">W</span>
+          </button>
+          <button class="cta-outline" onclick="startDownload('macos')">
+            Download macOS (.zip) <span class="keycap">M</span>
+          </button>
         </div>
       </section>
 
-      <section class="studio" aria-label="Interactive SKIVE preview">
-        <div class="studio-top mono">
-          <div class="s-left">
-            <div class="dots"><i></i><i></i><i></i></div>
-            <span style="color:#a1a1aa;">clip_4k60.mp4 &middot; 3840&times;2160</span>
-          </div>
-          <div class="s-right">
-            <span style="color:#71717a;">20 MiB VRAM CAP</span>
-            <button class="s-save" onclick="simulateSave()">Save Video</button>
-          </div>
+      <!-- Blueprint Grid + Live 60FPS Studio Preview -->
+      <section class="showcase" id="preview">
+        <div class="pipe-nodes">
+          <span class="node-chip red"><i></i>Pure-Rust MP4 Index (&lt;2ms)</span>
+          <span class="node-chip blue"><i></i>GPUI 120Hz DirectX / Metal</span>
+          <span class="node-chip blue"><i></i>20 MiB VRAM LRU Cache</span>
+          <span class="node-chip red"><i></i>Zero-Copy (-c copy) + GPU Export</span>
         </div>
 
-        <div class="stage">
-          <div class="canvas-wrap">
-            <canvas id="skive-canvas" width="960" height="540"></canvas>
-            <div class="osd mono">
-              <span id="osd-tc">00:12:00 / 00:45:00</span>
-              <span id="osd-kf">I-FRAME &middot; 120 HZ</span>
+        <div class="studio">
+          <div class="studio-top">
+            <div class="s-left">
+              <div class="s-dots"><i></i><i></i><i></i></div>
+              <span style="color:#aeb1b4;">clip_4k60.mp4 &middot; 3840&times;2160 &middot; 60 FPS</span>
             </div>
-            <div class="toast mono" id="osd-toast">Exported in 0.28s — Zero-Copy (-c copy)</div>
-          </div>
-        </div>
-
-        <div class="transport mono">
-          <div class="t-row">
-            <button class="t-btn" onclick="skipSim(-5)">-5s</button>
-            <button class="t-btn play" id="sim-play" onclick="toggleSimPlay()">&#9654;</button>
-            <button class="t-btn" onclick="skipSim(5)">+5s</button>
-            <button class="t-btn" id="sim-speed" onclick="cycleSimSpeed()">1.0x</button>
-          </div>
-          <span id="sim-clock" style="color:#d4d4d8;">00:12:00 / 00:45:00</span>
-          <div class="t-row">
-            <button class="t-btn" onclick="splitAtPlayhead()">Split (S)</button>
-            <button class="t-btn active" id="sim-ab" onclick="toggleSimAB()">A&ndash;B</button>
-            <button class="t-btn" id="sim-mute" onclick="toggleSimMute()">85%</button>
-          </div>
-        </div>
-
-        <div class="timeline">
-          <div class="tl-box" id="tl-surface">
-            <div class="tl-ruler mono" id="tl-ruler">
-              <span>00:00</span><span>00:15</span><span>00:30</span><span>00:45</span>
+            <div class="s-right">
+              <span style="color:#74ade8;">NVENC / METAL READY</span>
+              <button class="s-save" onclick="simulateSave()">Save Video</button>
             </div>
-            <div class="tl-clips" id="tl-clips"></div>
-            <div class="ab" id="ab-overlay"></div>
-            <div class="playhead" id="sim-playhead" style="left:27%;"></div>
+          </div>
+
+          <div class="stage">
+            <div class="canvas-wrap">
+              <canvas id="skive-canvas" width="960" height="540"></canvas>
+              <div class="osd">
+                <span id="osd-tc">00:12:00 / 00:45:00</span>
+                <span id="osd-kf">I-FRAME &middot; 120 HZ</span>
+              </div>
+              <div class="toast" id="osd-toast">Exported in 0.28s — Zero-Copy (-c copy)</div>
+            </div>
+          </div>
+
+          <div class="transport">
+            <div class="t-row">
+              <button class="t-btn" onclick="skipSim(-5)">-5s</button>
+              <button class="t-btn play" id="sim-play" onclick="toggleSimPlay()">&#9654;</button>
+              <button class="t-btn" onclick="skipSim(5)">+5s</button>
+              <button class="t-btn" id="sim-speed" onclick="cycleSimSpeed()">1.0x</button>
+            </div>
+            <span id="sim-clock" style="color:#eceff1;">00:12:00 / 00:45:00</span>
+            <div class="t-row">
+              <button class="t-btn" onclick="splitAtPlayhead()">Split (S)</button>
+              <button class="t-btn active" id="sim-ab" onclick="toggleSimAB()">A&ndash;B</button>
+              <button class="t-btn" id="sim-mute" onclick="toggleSimMute()">85%</button>
+            </div>
+          </div>
+
+          <div class="timeline">
+            <div class="tl-box" id="tl-surface">
+              <div class="tl-ruler" id="tl-ruler">
+                <span>00:00</span><span>00:15</span><span>00:30</span><span>00:45</span>
+              </div>
+              <div class="tl-clips" id="tl-clips"></div>
+              <div class="ab" id="ab-overlay"></div>
+              <div class="playhead" id="sim-playhead" style="left:27%;"></div>
+            </div>
           </div>
         </div>
       </section>
 
-      <section class="specs">
-        <div class="spec">
-          <div class="spec-k mono">01 / SPEED</div>
-          <h2>&lt; 40 ms startup &middot; &lt; 2 ms MP4 probe</h2>
-          <p>Pure-Rust ISO BMFF parser indexes <code>stss</code>/<code>stts</code> keyframes on load for instant I-frame snapping and single-pass <code>-c copy</code> export.</p>
+      <!-- Editorial Architecture Section -->
+      <section class="band" id="engine">
+        <div class="band-head">
+          <div>
+            <h2 class="serif">Zero bloat. Hardware-grade precision.</h2>
+            <p>
+              Built in Rust because video editors shouldn't eat 1.5 GB of Chromium RAM just to trim a clip. Every frame, waveform, and subprocess is strictly bounded.
+            </p>
+          </div>
+          <div class="band-btns">
+            <a class="mini-btn red" href="https://github.com/PMiguelP/skive" target="_blank" rel="noopener">Browse Source</a>
+            <a class="mini-btn blue" href="https://github.com/PMiguelP/skive/blob/main/SECURITY.md" target="_blank" rel="noopener">Security Policy</a>
+          </div>
         </div>
-        <div class="spec">
-          <div class="spec-k mono">02 / MEMORY</div>
-          <h2>20 MiB bounded GPU cache</h2>
-          <p>Dual-budget LRU frame cache with explicit <code>cx.drop_image</code> atlas eviction, 2-frame backpressure playback ring, and zero-copy <code>Arc&lt;[f32]&gt;</code> waveforms.</p>
-        </div>
-        <div class="spec">
-          <div class="spec-k mono">03 / HARDWARE</div>
-          <h2>GPU export &amp; in-process audio</h2>
-          <p>Auto-detects <code>NVENC</code>, <code>AMF</code>, <code>QuickSync</code>, and <code>VideoToolbox</code> with atomic file writes, paired with a native <code>cpal</code> + <code>symphonia</code> audio clock.</p>
-        </div>
-        <div class="spec">
-          <div class="spec-k mono">04 / TRUST</div>
-          <h2><code>#![forbid(unsafe_code)]</code> &amp; SLSA</h2>
-          <p>Zero <code>unsafe</code> blocks, zero telemetry, zero <code>cmd.exe</code> or PowerShell downloaders. Every GitHub Release includes <code>SHA256SUMS.txt</code> and SLSA provenance.</p>
+
+        <div class="split-grid" id="security">
+          <div class="split-cell">
+            <span class="cell-tag red">Zero-Copy Stream Engine</span>
+            <h3 class="serif">Instant lossless cuts &amp; GPU export</h3>
+            <p>Single-pass <code>-c copy</code> cuts finish in under a second. Transcoding auto-detects <code>NVENC</code>, <code>AMF</code>, <code>QSV</code>, or <code>VideoToolbox</code> with atomic file writes.</p>
+          </div>
+          <div class="split-cell">
+            <span class="cell-tag blue">Bounded GPUI Memory</span>
+            <h3 class="serif">20 MiB strict VRAM ceiling</h3>
+            <p>Dual-budget LRU frame cache with explicit <code>cx.drop_image</code> atlas eviction, 2-frame backpressure playback ring, and zero-copy <code>Arc&lt;[f32]&gt;</code> RMS waveforms.</p>
+          </div>
+          <div class="split-cell">
+            <span class="cell-tag blue">Pure-Rust Media Core</span>
+            <h3 class="serif">&lt; 2 ms MP4 keyframe index &amp; audio clock</h3>
+            <p>Parses ISO BMFF <code>stss</code>/<code>stts</code> boxes in Safe Rust for instant I-frame snapping, paired with an in-process <code>cpal</code> + <code>symphonia</code> audio master clock.</p>
+          </div>
+          <div class="split-cell">
+            <span class="cell-tag red">Verifiable &amp; Local-First</span>
+            <h3 class="serif"><code>#![forbid(unsafe_code)]</code> &amp; SLSA</h3>
+            <p>Zero <code>unsafe</code> blocks, zero telemetry, zero <code>cmd.exe</code> or PowerShell downloaders. Every GitHub Release includes <code>SHA256SUMS.txt</code> and SLSA provenance.</p>
+          </div>
         </div>
       </section>
-    </main>
 
-    <footer class="mono">
-      <span>SKIVE &mdash; Built in Safe Rust + GPUI</span>
-      <span>
-        <a href="https://github.com/PMiguelP/skive" target="_blank" rel="noopener">GitHub</a> &middot;
-        <a href="https://github.com/PMiguelP/skive/blob/main/LICENSE" target="_blank" rel="noopener">MIT</a> &middot;
-        <a href="https://github.com/PMiguelP/skive/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
-      </span>
-    </footer>
+      <footer>
+        <span>SKIVE &mdash; 100% Safe Rust + GPUI &middot; MIT License</span>
+        <span>
+          <a href="https://github.com/PMiguelP/skive" target="_blank" rel="noopener">GitHub</a> &middot;
+          <a href="https://github.com/PMiguelP/skive/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a> &middot;
+          <a href="https://github.com/PMiguelP/skive/releases" target="_blank" rel="noopener">Releases</a>
+        </span>
+      </footer>
+    </div>
   </div>
 
   <script>
-    function applySiteTheme(mode) {
+    // Dark / Light Theme Toggle (Dark Default)
+    function setSiteTheme(mode) {
       const root = document.documentElement;
-      const btn = document.getElementById('theme-toggle');
       if (mode === 'light') {
         root.setAttribute('data-theme', 'light');
-        btn.textContent = 'Dark';
+        document.getElementById('btn-light').classList.add('active');
+        document.getElementById('btn-dark').classList.remove('active');
       } else {
         root.removeAttribute('data-theme');
-        btn.textContent = 'Light';
+        document.getElementById('btn-dark').classList.add('active');
+        document.getElementById('btn-light').classList.remove('active');
       }
+      localStorage.setItem('skive_theme', mode);
     }
-    function toggleSiteTheme() {
-      const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
-      localStorage.setItem('skive_theme', next);
-      applySiteTheme(next);
-    }
-    applySiteTheme(localStorage.getItem('skive_theme') || 'dark');
+    setSiteTheme(localStorage.getItem('skive_theme') || 'dark');
+
+    // Keyboard shortcuts W / M like delta.dev D / C
+    window.addEventListener('keydown', (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target && e.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const k = e.key.toLowerCase();
+      if (k === 'w') startDownload('windows');
+      if (k === 'm') startDownload('macos');
+      if (k === 's') splitAtPlayhead();
+      if (k === ' ') { e.preventDefault(); toggleSimPlay(); }
+    });
 
     // Interactive 60FPS GPUI Studio Simulator
     const DURATION = 45.0;
@@ -623,7 +905,7 @@
         el.onclick = (e) => { e.stopPropagation(); selectedClipId = c.id; renderClips(); };
 
         const lbl = document.createElement('div');
-        lbl.className = 'clip-lbl mono';
+        lbl.className = 'clip-lbl';
         lbl.innerHTML = `<span>${c.label}</span><span>${(c.end - c.start).toFixed(1)}s</span>`;
 
         const wave = document.createElement('div');
@@ -643,12 +925,26 @@
 
     function drawFrame(t) {
       const w = canvas.width, h = canvas.height;
-      ctx.fillStyle = '#050507';
+      ctx.fillStyle = '#07090b';
       ctx.fillRect(0, 0, w, h);
 
+      // Dual Red + Blue ambient cinema glow
+      const gRed = ctx.createRadialGradient(w * 0.3, h * 0.42, 10, w * 0.3, h * 0.42, 260);
+      gRed.addColorStop(0, 'rgba(216, 85, 64, 0.20)');
+      gRed.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = gRed;
+      ctx.fillRect(0, 0, w, h);
+
+      const gBlue = ctx.createRadialGradient(w * 0.7, h * 0.46, 10, w * 0.7, h * 0.46, 260);
+      gBlue.addColorStop(0, 'rgba(92, 120, 226, 0.22)');
+      gBlue.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = gBlue;
+      ctx.fillRect(0, 0, w, h);
+
+      // Perspective motion grid
       ctx.save();
       const hy = h * 0.56;
-      ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+      ctx.strokeStyle = 'rgba(116, 173, 232, 0.09)';
       ctx.lineWidth = 1;
       for (let i = -7; i <= 7; i++) {
         ctx.beginPath();
@@ -660,32 +956,33 @@
       for (let r = 0; r < 7; r++) {
         const p = (r + ph) / 7;
         const y = hy + Math.pow(p, 1.85) * (h - hy);
-        ctx.strokeStyle = `rgba(255,255,255,${(0.03 + p * 0.12).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(116, 173, 232, ${(0.03 + p * 0.13).toFixed(3)})`;
         ctx.beginPath();
         ctx.moveTo(0, y);
         ctx.lineTo(w, y);
         ctx.stroke();
       }
 
+      // Kinetic Blue + Red geometric slice
       const activeIdx = Math.max(0, clips.findIndex(c => t >= c.start && t <= c.end));
       ctx.translate(w / 2, h * 0.44);
       ctx.rotate(t * 0.35 + activeIdx * 0.8);
       ctx.strokeStyle = '#74ade8';
       ctx.lineWidth = 2;
-      ctx.strokeRect(-64, -64, 128, 128);
+      ctx.strokeRect(-62, -62, 124, 124);
       ctx.rotate(-t * 0.7);
-      ctx.strokeStyle = '#D85540';
+      ctx.strokeStyle = '#d85540';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.moveTo(-92, 52);
-      ctx.lineTo(92, -52);
+      ctx.moveTo(-90, 52);
+      ctx.lineTo(90, -52);
       ctx.stroke();
       ctx.restore();
 
       const bars = 32, bw = 5, gap = 4, sx = (w - bars * (bw + gap)) / 2;
       for (let i = 0; i < bars; i++) {
         const amp = simMuted ? 3 : 6 + Math.abs(Math.sin(t * 6.5 + i * 0.42) * 24 + Math.cos(t * 3.1 + i * 0.8) * 12);
-        ctx.fillStyle = i % 8 === 0 ? '#D85540' : 'rgba(116, 173, 232, 0.62)';
+        ctx.fillStyle = i % 6 === 0 ? '#d85540' : 'rgba(116, 173, 232, 0.65)';
         ctx.fillRect(sx + i * (bw + gap), h - 20 - amp, bw, amp);
       }
     }
@@ -760,8 +1057,8 @@
     let releaseMeta = {
       version: 'v0.2.11',
       repo: 'PMiguelP/skive',
-      windows_url: 'https://github.com/PMiguelP/skive/releases/download/v0.2.9/skive-v0.2.9-windows-x64.exe',
-      macos_url: 'https://github.com/PMiguelP/skive/releases/download/v0.2.9/skive-v0.2.9-macos.zip'
+      windows_url: 'https://github.com/PMiguelP/skive/releases/download/v0.2.11/skive-v0.2.11-windows-x64.exe',
+      macos_url: 'https://github.com/PMiguelP/skive/releases/download/v0.2.11/skive-v0.2.11-macos.zip'
     };
     function applyVersionMeta(d) {
       if (!d || !d.version) return;
