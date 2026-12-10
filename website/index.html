@@ -10,39 +10,46 @@
       --bg: #000000;
       --surface: #0a0a0b;
       --surface-2: #121214;
+      --surface-3: #18181b;
       --border: #1c1c1f;
       --border-hi: #2e2e33;
       --text: #ffffff;
       --muted: #a1a1aa;
       --dim: #71717a;
       --signal: #ff3b30;
+      --signal-glow: rgba(255, 59, 48, 0.22);
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
-      background: var(--bg);
+      background:
+        radial-gradient(ellipse 80% 50% at 50% -10%, rgba(255, 255, 255, 0.075), transparent 60%),
+        radial-gradient(ellipse 45% 30% at 50% 24%, rgba(255, 59, 48, 0.08), transparent 65%),
+        var(--bg);
       color: var(--text);
       font-family: "Helvetica Neue", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       line-height: 1.5;
       -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
     }
 
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
     a { color: inherit; text-decoration: none; }
-    .wrap { max-width: 1180px; margin: 0 auto; padding: 0 28px; }
+    .wrap { max-width: 1200px; margin: 0 auto; padding: 0 28px; }
 
-    /* Editorial Top Bar */
+    /* Top Bar */
     nav {
       position: sticky;
       top: 0;
-      z-index: 40;
-      background: rgba(0, 0, 0, 0.88);
-      backdrop-filter: blur(14px);
+      z-index: 50;
+      background: rgba(0, 0, 0, 0.82);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       border-bottom: 1px solid var(--border);
     }
     .nav-inner {
-      height: 66px;
+      height: 64px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -50,16 +57,17 @@
     .brand {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 11px;
       font-weight: 800;
-      letter-spacing: 0.12em;
-      font-size: 0.95rem;
+      letter-spacing: 0.14em;
+      font-size: 0.94rem;
     }
     .ver-tag {
-      font-size: 0.7rem;
+      font-size: 0.68rem;
       padding: 2px 8px;
-      border-radius: 2px;
+      border-radius: 3px;
       border: 1px solid var(--border-hi);
+      background: rgba(255, 255, 255, 0.04);
       color: var(--muted);
       font-weight: 700;
       letter-spacing: 0.06em;
@@ -67,10 +75,10 @@
     .nav-meta {
       display: flex;
       align-items: center;
-      gap: 28px;
-      font-size: 0.82rem;
+      gap: 26px;
+      font-size: 0.78rem;
       text-transform: uppercase;
-      letter-spacing: 0.08em;
+      letter-spacing: 0.1em;
       color: var(--muted);
     }
     .nav-meta a:hover { color: var(--text); }
@@ -79,35 +87,50 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 10px;
+      gap: 9px;
       padding: 13px 24px;
-      border-radius: 3px;
+      border-radius: 4px;
       font-weight: 700;
-      font-size: 0.84rem;
-      letter-spacing: 0.05em;
+      font-size: 0.82rem;
+      letter-spacing: 0.06em;
       text-transform: uppercase;
       cursor: pointer;
       border: 1px solid transparent;
-      transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+      transition: transform 0.12s ease, background 0.14s ease, border-color 0.14s ease, box-shadow 0.18s ease;
     }
-    .btn-white { background: #ffffff; color: #000000; }
-    .btn-white:hover { background: #e4e4e7; }
-    .btn-ghost { background: transparent; color: #ffffff; border-color: var(--border-hi); }
-    .btn-ghost:hover { border-color: #ffffff; }
-    .btn-sm { padding: 8px 16px; font-size: 0.76rem; }
+    .btn:active { transform: translateY(1px); }
+    .btn-white {
+      background: #ffffff;
+      color: #000000;
+      box-shadow: 0 0 28px rgba(255, 255, 255, 0.14);
+    }
+    .btn-white:hover {
+      background: #e4e4e7;
+      box-shadow: 0 0 36px rgba(255, 255, 255, 0.22);
+    }
+    .btn-ghost {
+      background: rgba(255, 255, 255, 0.03);
+      color: #ffffff;
+      border-color: var(--border-hi);
+    }
+    .btn-ghost:hover {
+      border-color: #ffffff;
+      background: rgba(255, 255, 255, 0.07);
+    }
+    .btn-sm { padding: 8px 16px; font-size: 0.74rem; }
 
-    /* Hero — Stark Swiss Editorial Grid */
+    /* Hero */
     .hero {
-      padding: 92px 0 64px;
+      padding: 78px 0 64px;
       border-bottom: 1px solid var(--border);
     }
     .hero-top {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 34px;
-      font-size: 0.74rem;
-      letter-spacing: 0.12em;
+      margin-bottom: 28px;
+      font-size: 0.72rem;
+      letter-spacing: 0.14em;
       text-transform: uppercase;
       color: var(--dim);
       flex-wrap: wrap;
@@ -115,33 +138,44 @@
     }
     .live-dot {
       display: inline-block;
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
       background: var(--signal);
+      box-shadow: 0 0 12px var(--signal);
       margin-right: 8px;
       vertical-align: middle;
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.55; transform: scale(0.85); }
     }
     h1 {
-      font-size: clamp(2.8rem, 7vw, 5.6rem);
+      font-size: clamp(2.8rem, 6.8vw, 5.5rem);
       font-weight: 800;
       letter-spacing: -0.045em;
-      line-height: 0.96;
-      max-width: 980px;
-      margin-bottom: 28px;
+      line-height: 0.95;
+      max-width: 1020px;
+      margin-bottom: 24px;
     }
-    h1 span { color: var(--dim); }
+    h1 .dim-line {
+      background: linear-gradient(180deg, #a1a1aa 0%, #52525b 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
     .hero-grid {
       display: grid;
-      grid-template-columns: 1.2fr 1fr;
-      gap: 40px;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 36px;
       align-items: end;
-      margin-top: 24px;
+      margin-top: 20px;
     }
     .hero-desc {
       color: var(--muted);
-      font-size: 1.06rem;
-      max-width: 560px;
+      font-size: 1.05rem;
+      max-width: 570px;
     }
     .hero-actions {
       display: flex;
@@ -150,142 +184,392 @@
       flex-wrap: wrap;
     }
 
-    /* Void-Black Studio Preview Frame */
-    .studio-frame {
-      margin-top: 64px;
-      background: var(--surface);
-      border: 1px solid var(--border-hi);
-      border-radius: 6px;
-      overflow: hidden;
+    /* Live Interactive GPUI App Window Mockup */
+    .app-shell-wrap {
+      margin-top: 52px;
+      position: relative;
     }
-    .frame-bar {
-      height: 44px;
-      padding: 0 18px;
+    .app-shell-wrap::before {
+      content: "";
+      position: absolute;
+      inset: -1px;
+      border-radius: 11px;
+      padding: 1px;
+      background: linear-gradient(180deg, rgba(255,255,255,0.22) 0%, rgba(255,59,48,0.28) 45%, rgba(255,255,255,0.05) 100%);
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      pointer-events: none;
+    }
+    .app-window {
       background: #000000;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow:
+        0 32px 90px rgba(0, 0, 0, 0.9),
+        0 0 80px rgba(255, 59, 48, 0.08);
+    }
+
+    /* App Header Bar (1:1 SKIVE GPUI) */
+    .app-header {
+      height: 46px;
+      padding: 0 14px;
+      background: #0a0a0b;
       border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      font-size: 0.74rem;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
       gap: 12px;
-      flex-wrap: wrap;
     }
-    .chip {
+    .app-h-left, .app-h-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .win-dots { display: flex; gap: 6px; margin-right: 6px; }
+    .win-dots i { width: 9px; height: 9px; border-radius: 50%; background: #27272a; display: block; }
+    .win-dots i:first-child { background: #ff3b30; }
+    .file-pill {
       padding: 3px 9px;
-      border-radius: 2px;
-      border: 1px solid var(--border-hi);
-      color: var(--muted);
+      border-radius: 3px;
+      background: #121214;
+      border: 1px solid #27272a;
       font-size: 0.7rem;
-      background: transparent;
-      cursor: pointer;
+      color: #d4d4d8;
     }
-    .chip:hover { border-color: #ffffff; color: #ffffff; }
-    .chip.inv { background: #ffffff; color: #000000; border-color: #ffffff; font-weight: 700; }
-
-    .frame-stage {
-      background: #040405;
-      padding: 28px 24px;
-      border-bottom: 1px solid var(--border);
+    .preset-group {
       display: flex;
-      flex-direction: column;
-      gap: 16px;
-    }
-    .stage-monitor {
-      position: relative;
-      height: 170px;
       background: #000000;
-      border: 1px solid var(--border);
+      border: 1px solid #27272a;
       border-radius: 4px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .preset-btn {
+      padding: 4px 9px;
+      font-size: 0.68rem;
+      border-radius: 3px;
+      border: none;
+      background: transparent;
+      color: #71717a;
+      cursor: pointer;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+    }
+    .preset-btn.active { background: #1c1c1f; color: #ffffff; }
+    .save-cta {
+      padding: 6px 13px;
+      border-radius: 4px;
+      border: none;
+      background: #ffffff;
+      color: #000000;
+      font-size: 0.72rem;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+    .save-cta:hover { background: #e4e4e7; }
+
+    /* App Main Workspace: Left Rail + Stage */
+    .app-body {
+      display: grid;
+      grid-template-columns: 48px 1fr;
+      background: #000000;
+    }
+    .app-rail {
+      background: #0a0a0b;
+      border-right: 1px solid var(--border);
+      padding: 10px 0;
       display: flex;
       flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .rail-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 4px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #71717a;
+      display: flex;
       align-items: center;
       justify-content: center;
-      gap: 10px;
+      cursor: pointer;
+      font-size: 0.72rem;
+      font-weight: 700;
+    }
+    .rail-btn:hover, .rail-btn.active {
+      background: #141417;
+      border-color: #27272a;
+      color: #ffffff;
+    }
+
+    /* Video Preview Stage */
+    .stage-col {
+      display: flex;
+      flex-direction: column;
+    }
+    .viewport-wrap {
+      padding: 16px 20px 12px;
+      background: #040405;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .canvas-box {
+      position: relative;
+      width: 100%;
+      max-width: 820px;
+      aspect-ratio: 16 / 9;
+      max-height: 360px;
+      background: #000000;
+      border: 1px solid #27272a;
+      border-radius: 5px;
       overflow: hidden;
     }
-    .stage-osd {
+    .canvas-box.playing { border-color: #52525b; }
+    #skive-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .osd-top {
       position: absolute;
-      top: 12px;
-      left: 14px;
-      right: 14px;
+      top: 10px;
+      left: 12px;
+      right: 12px;
       display: flex;
       justify-content: space-between;
-      font-size: 0.7rem;
-      color: var(--dim);
-      letter-spacing: 0.08em;
+      align-items: center;
+      pointer-events: none;
     }
-    .stage-beam {
+    .osd-badge {
+      padding: 3px 8px;
+      border-radius: 3px;
+      background: rgba(0, 0, 0, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-size: 0.68rem;
+      color: #e4e4e7;
+      letter-spacing: 0.06em;
+    }
+    .osd-toast {
       position: absolute;
-      top: 0;
-      bottom: 0;
-      width: 2px;
-      background: var(--signal);
-      left: 30%;
-      transition: left 0.2s ease;
+      bottom: 12px;
+      right: 12px;
+      padding: 7px 12px;
+      border-radius: 4px;
+      background: rgba(10, 10, 11, 0.92);
+      border: 1px solid #ffffff;
+      color: #ffffff;
+      font-size: 0.72rem;
+      opacity: 0;
+      transform: translateY(6px);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      pointer-events: none;
     }
-    .transport-row {
+    .osd-toast.show { opacity: 1; transform: translateY(0); }
+
+    /* Transport Bar */
+    .transport-bar {
+      padding: 10px 20px;
+      background: #0a0a0b;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
       flex-wrap: wrap;
     }
-    .transport-btns {
+    .t-group { display: flex; align-items: center; gap: 6px; }
+    .t-btn {
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 4px;
+      border: 1px solid #27272a;
+      background: #121214;
+      color: #d4d4d8;
+      font-size: 0.7rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+    }
+    .t-btn:hover { background: #1c1c1f; color: #ffffff; border-color: #3f3f46; }
+    .t-btn.play-main {
+      width: 42px;
+      background: #ffffff;
+      color: #000000;
+      border-color: #ffffff;
+      font-weight: 800;
+    }
+    .t-btn.play-main:hover { background: #e4e4e7; }
+    .t-btn.active {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: #ffffff;
+      color: #ffffff;
+    }
+    .tc-readout {
+      font-size: 0.78rem;
+      color: #ffffff;
+      letter-spacing: 0.04em;
+    }
+    .tc-readout span { color: #71717a; }
+
+    /* Authentic Multi-Clip Filmstrip + High-Res RMS Timeline */
+    .timeline-area {
+      background: #080809;
+      padding: 10px 18px 16px;
+      user-select: none;
+    }
+    .tl-toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      font-size: 0.68rem;
+      color: var(--dim);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .tl-surface {
+      position: relative;
+      background: #000000;
+      border: 1px solid #27272a;
+      border-radius: 5px;
+      overflow: hidden;
+      cursor: ew-resize;
+    }
+    .tl-ruler {
+      height: 24px;
+      background: #0a0a0b;
+      border-bottom: 1px solid #1c1c1f;
+      position: relative;
       display: flex;
       align-items: center;
-      gap: 6px;
+      justify-content: space-between;
+      padding: 0 10px;
+      font-size: 0.64rem;
+      color: #71717a;
     }
-
-    /* Timeline Strip inside Mock */
-    .tl-box {
-      padding: 16px 20px 20px;
-      background: var(--surface);
+    .kf-diamond {
+      position: absolute;
+      bottom: 3px;
+      width: 5px;
+      height: 5px;
+      background: #ff3b30;
+      transform: rotate(45deg);
+      opacity: 0.75;
     }
-    .tl-track {
+    .tl-clips-row {
       position: relative;
-      height: 68px;
-      background: var(--surface-2);
-      border: 1px solid var(--border-hi);
+      height: 92px;
+      padding: 8px 6px;
+      display: flex;
+      gap: 4px;
+    }
+    .tl-clip {
+      position: relative;
+      height: 100%;
+      background: linear-gradient(180deg, #161619 0%, #101012 100%);
+      border: 1px solid #2e2e33;
       border-radius: 4px;
       overflow: hidden;
       display: flex;
-      align-items: center;
-      padding: 0 12px;
+      flex-direction: column;
+      justify-content: space-between;
     }
-    .ab-band {
+    .tl-clip.selected {
+      border-color: #ffffff;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+    }
+    .clip-head {
+      padding: 3px 7px;
+      font-size: 0.63rem;
+      color: #d4d4d8;
+      background: rgba(255, 255, 255, 0.04);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      display: flex;
+      justify-content: space-between;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .clip-wave {
+      flex: 1;
+      display: flex;
+      align-items: flex-end;
+      gap: 1.5px;
+      padding: 6px 5px 5px;
+    }
+    .clip-wave i {
+      flex: 1;
+      display: block;
+      background: linear-gradient(180deg, #e4e4e7 0%, #52525b 100%);
+      border-radius: 1px;
+      min-height: 3px;
+    }
+    .ab-overlay {
       position: absolute;
-      top: 0;
+      top: 24px;
       bottom: 0;
-      left: 18%;
-      width: 56%;
-      background: rgba(255, 255, 255, 0.07);
+      left: 16%;
+      width: 62%;
+      background: rgba(255, 255, 255, 0.06);
       border-left: 2px solid #ffffff;
       border-right: 2px solid #ffffff;
+      pointer-events: none;
       transition: opacity 0.15s ease;
     }
-    .tl-playhead {
+    .playhead-line {
       position: absolute;
       top: 0;
       bottom: 0;
       width: 2px;
-      background: var(--signal);
-      left: 30%;
-      transition: left 0.2s ease;
+      background: #ff3b30;
+      box-shadow: 0 0 14px rgba(255, 59, 48, 0.85);
+      pointer-events: none;
+      z-index: 10;
     }
-    .wave-bars {
-      width: 100%;
-      height: 36px;
-      display: flex;
-      align-items: flex-end;
-      gap: 3px;
-      opacity: 0.55;
+    .playhead-cap {
+      position: absolute;
+      top: 0;
+      left: -5px;
+      width: 12px;
+      height: 10px;
+      background: #ff3b30;
+      border: 1px solid #ff6961;
+      border-radius: 2px;
     }
-    .wave-bars span {
-      flex: 1;
-      background: #a1a1aa;
-      border-radius: 1px;
+
+    /* Big Impact Metrics Strip */
+    .metrics-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      border-bottom: 1px solid var(--border);
+    }
+    .metric-cell {
+      padding: 36px 24px;
+      border-right: 1px solid var(--border);
+    }
+    .metric-cell:last-child { border-right: none; }
+    .metric-val {
+      font-size: clamp(1.9rem, 3.2vw, 2.7rem);
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      color: #ffffff;
+      line-height: 1.05;
+      margin-bottom: 6px;
+    }
+    .metric-val .accent { color: var(--signal); }
+    .metric-lbl {
+      font-size: 0.72rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--dim);
     }
 
     /* Sections */
@@ -299,7 +583,7 @@
       flex-wrap: wrap;
     }
     .sec-kicker {
-      font-size: 0.74rem;
+      font-size: 0.72rem;
       letter-spacing: 0.14em;
       text-transform: uppercase;
       color: var(--dim);
@@ -308,7 +592,7 @@
     h2 {
       font-size: clamp(1.9rem, 3.6vw, 2.9rem);
       font-weight: 800;
-      letter-spacing: -0.03em;
+      letter-spacing: -0.035em;
       line-height: 1.05;
     }
     .grid-3 {
@@ -322,14 +606,16 @@
       border-right: 1px solid var(--border);
       border-bottom: 1px solid var(--border);
       background: var(--surface);
+      transition: background 0.16s ease;
     }
+    .cell:hover { background: #0e0e11; }
     .cell-num {
-      font-size: 0.74rem;
+      font-size: 0.72rem;
       color: var(--dim);
       letter-spacing: 0.1em;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
     }
-    .cell h3 { font-size: 1.12rem; margin-bottom: 10px; font-weight: 700; }
+    .cell h3 { font-size: 1.1rem; margin-bottom: 10px; font-weight: 700; }
     .cell p { color: var(--muted); font-size: 0.9rem; }
     code {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -341,17 +627,17 @@
       border: 1px solid var(--border);
     }
 
-    /* Comparison Table */
+    /* Benchmark Table */
     .table-box {
       border: 1px solid var(--border-hi);
-      border-radius: 4px;
+      border-radius: 5px;
       overflow-x: auto;
       background: var(--surface);
     }
     table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.88rem; }
     th, td { padding: 16px 20px; border-bottom: 1px solid var(--border); }
     th {
-      font-size: 0.72rem;
+      font-size: 0.7rem;
       text-transform: uppercase;
       letter-spacing: 0.1em;
       color: var(--dim);
@@ -365,7 +651,7 @@
     .modal-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.82);
+      background: rgba(0, 0, 0, 0.84);
       display: none;
       align-items: center;
       justify-content: center;
@@ -399,16 +685,20 @@
       justify-content: space-between;
       align-items: center;
       color: var(--dim);
-      font-size: 0.78rem;
+      font-size: 0.76rem;
       flex-wrap: wrap;
       gap: 14px;
     }
     footer a:hover { color: #ffffff; }
 
-    @media (max-width: 820px) {
+    @media (max-width: 860px) {
       .hero-grid { grid-template-columns: 1fr; }
       .hero-actions { justify-content: flex-start; }
-      .nav-meta { gap: 14px; }
+      .metrics-strip { grid-template-columns: repeat(2, 1fr); }
+      .metric-cell { border-bottom: 1px solid var(--border); }
+      .app-body { grid-template-columns: 1fr; }
+      .app-rail { display: none; }
+      .preset-group { display: none; }
     }
   </style>
 </head>
@@ -416,7 +706,7 @@
   <nav>
     <div class="wrap nav-inner">
       <a href="#" class="brand">
-        <svg width="30" height="30" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <svg width="28" height="28" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
           <rect x="4" y="4" width="112" height="112" rx="20" fill="#000000" stroke="#26262A" stroke-width="3"/>
           <polygon points="24,30 78,30 34,74 24,74" fill="#FFFFFF"/>
           <polygon points="86,46 96,46 96,90 42,90" fill="#71717A"/>
@@ -426,7 +716,7 @@
         <span id="nav-version" class="ver-tag mono">v0.2.6</span>
       </a>
       <div class="nav-meta">
-        <a href="#architecture">Architecture</a>
+        <a href="#architecture">Engine</a>
         <a href="#benchmarks">Benchmarks</a>
         <a href="#security">Security</a>
         <button class="btn btn-white btn-sm" onclick="startDownload('windows')">Download</button>
@@ -440,10 +730,10 @@
         <span><span class="live-dot"></span>100% SAFE RUST + GPUI &mdash; DIRECTX 11 &amp; METAL</span>
         <span>ZERO RE-ENCODE &middot; 20 MIB VRAM CAP &middot; RELEASE <strong id="site-version" style="color:#ffffff;">v0.2.6</strong></span>
       </div>
-      <h1>CUT WITHOUT BLOAT.<br/><span>INSTANT LOSSLESS.<br/>120HZ NATIVE GPU.</span></h1>
+      <h1>CUT AT 120HZ.<br/><span class="dim-line">INSTANT LOSSLESS.<br/>ZERO BLOAT.</span></h1>
       <div class="hero-grid">
         <p class="hero-desc">
-          Avidemux-grade zero-copy stream cutting paired with a 120Hz filmstrip timeline, pure-Rust MP4 keyframe indexing, and real RMS audio waveforms. No Electron, no accounts, no telemetry, and zero script or DLL injection.
+          Avidemux-grade zero-copy stream cutting fused with a 120Hz filmstrip timeline, pure-Rust MP4 keyframe indexing, and GPU hardware export (NVENC / AMF / QSV / VideoToolbox). Try the live timeline below.
         </p>
         <div class="hero-actions">
           <button class="btn btn-white" onclick="startDownload('windows')">Download Windows .exe</button>
@@ -451,57 +741,98 @@
         </div>
       </div>
 
-      <div class="studio-frame">
-        <div class="frame-bar mono">
-          <div style="display:flex;align-items:center;gap:8px;">
-            <span class="chip inv">SKIVE EDITOR</span>
-            <span class="chip">LOSSLESS COPY (-c copy)</span>
-            <span class="chip">A&ndash;B TRIM</span>
-          </div>
-          <div style="display:flex;align-items:center;gap:10px;">
-            <span id="mock-status" style="color:#71717a;">ZERO-COPY GPU PREVIEW &middot; AUDIO 85%</span>
-            <span class="chip inv"><span class="live-dot" style="width:6px;height:6px;margin-right:5px;"></span>120 HZ</span>
-          </div>
-        </div>
-
-        <div class="frame-stage">
-          <div class="stage-monitor">
-            <div class="stage-osd mono">
-              <span id="mock-osd-tc">00:12 / 00:45</span>
-              <span id="mock-kf" style="color:#ffffff;">KEYFRAME</span>
+      <!-- 1:1 Interactive SKIVE GPUI Studio Window -->
+      <div class="app-shell-wrap">
+        <div class="app-window">
+          <div class="app-header mono">
+            <div class="app-h-left">
+              <div class="win-dots"><i></i><i></i><i></i></div>
+              <span style="font-weight:800;letter-spacing:0.1em;font-size:0.75rem;">SKIVE</span>
+              <span class="file-pill">gameplay_4k60_raw.mp4 &middot; 3840&times;2160</span>
             </div>
-            <div class="stage-beam" id="mock-beam"></div>
-            <div style="font-size:0.95rem;font-weight:700;letter-spacing:0.04em;">4K60 H.264 &mdash; INSTANT SCRUB &amp; ZERO-COPY STREAM CUT</div>
-            <div class="mono" style="font-size:0.74rem;color:#a1a1aa;">PURE-RUST STSS/STTS INDEX (&lt; 2 MS) &middot; 20 MIB BOUNDED GPU CACHE &middot; CPAL + SYMPHONIA AUDIO</div>
+            <div class="app-h-right">
+              <div class="preset-group">
+                <button class="preset-btn active" onclick="setPreset(this, 'Lossless Copy (-c copy)', '0.28s')">LOSSLESS</button>
+                <button class="preset-btn" onclick="setPreset(this, 'GPU H.264 (NVENC / VideoToolbox)', '6.4s')">GPU MP4</button>
+                <button class="preset-btn" onclick="setPreset(this, 'Studio HEVC 4K GPU', '9.1s')">HEVC</button>
+              </div>
+              <button class="save-cta" onclick="simulateSave()">Save Video</button>
+            </div>
           </div>
 
-          <div class="transport-row mono">
-            <div class="transport-btns">
-              <button class="chip" onclick="skipMock(-5)">-5S</button>
-              <button class="chip inv" id="play-btn" onclick="toggleMockPlay()">&#9654;</button>
-              <button class="chip" onclick="skipMock(5)">+5S</button>
-              <button class="chip" id="mute-btn" onclick="toggleMockMute()">AUDIO 85%</button>
-              <button class="chip inv" id="ab-btn" onclick="toggleMockAB()">A&ndash;B RANGE</button>
+          <div class="app-body">
+            <div class="app-rail mono">
+              <button class="rail-btn active" title="Media">M</button>
+              <button class="rail-btn" title="Sections">L</button>
+              <button class="rail-btn" title="Split at Playhead (S)" onclick="splitAtPlayhead()">S</button>
+              <button class="rail-btn" title="Reset Clips" onclick="resetDemoClips()">&#8634;</button>
             </div>
-            <span id="mock-clock" style="font-size:0.76rem;color:#a1a1aa;">00:12 / 00:45</span>
-          </div>
-        </div>
 
-        <div class="tl-box">
-          <div class="tl-track">
-            <div class="ab-band" id="ab-band"></div>
-            <div class="wave-bars" id="mock-waves">
-              <span style="height:32%"></span><span style="height:58%"></span><span style="height:44%"></span><span style="height:82%"></span>
-              <span style="height:68%"></span><span style="height:36%"></span><span style="height:24%"></span><span style="height:74%"></span>
-              <span style="height:92%"></span><span style="height:64%"></span><span style="height:40%"></span><span style="height:52%"></span>
-              <span style="height:86%"></span><span style="height:72%"></span><span style="height:30%"></span><span style="height:48%"></span>
-              <span style="height:62%"></span><span style="height:94%"></span><span style="height:76%"></span><span style="height:38%"></span>
-              <span style="height:28%"></span><span style="height:66%"></span><span style="height:84%"></span><span style="height:54%"></span>
-              <span style="height:42%"></span><span style="height:78%"></span><span style="height:60%"></span><span style="height:34%"></span>
+            <div class="stage-col">
+              <div class="viewport-wrap">
+                <div class="canvas-box" id="canvas-box">
+                  <canvas id="skive-canvas" width="960" height="540"></canvas>
+                  <div class="osd-top mono">
+                    <span class="osd-badge" id="osd-tc">00:12:00 / 00:45:00</span>
+                    <span class="osd-badge" id="osd-kf">I-FRAME &middot; 120 HZ GPU</span>
+                  </div>
+                  <div class="osd-toast mono" id="osd-toast">Saved in 0.28s &mdash; Zero-Copy Stream Engine</div>
+                </div>
+              </div>
+
+              <div class="transport-bar mono">
+                <div class="t-group">
+                  <button class="t-btn" onclick="skipSim(-5)">-5s</button>
+                  <button class="t-btn play-main" id="sim-play" onclick="toggleSimPlay()">&#9654;</button>
+                  <button class="t-btn" onclick="skipSim(5)">+5s</button>
+                  <button class="t-btn" onclick="cycleSimSpeed()" id="sim-speed">1.0x</button>
+                </div>
+                <div class="tc-readout" id="sim-clock">00:12:00 <span>/ 00:45:00</span></div>
+                <div class="t-group">
+                  <button class="t-btn" onclick="splitAtPlayhead()">Split (S)</button>
+                  <button class="t-btn active" id="sim-ab" onclick="toggleSimAB()">A&ndash;B Trim</button>
+                  <button class="t-btn" id="sim-mute" onclick="toggleSimMute()">Audio 85%</button>
+                </div>
+              </div>
+
+              <div class="timeline-area">
+                <div class="tl-toolbar mono">
+                  <span id="tl-meta">DRAG TIMELINE TO SCRUB &middot; 2 CLIPS &middot; MAGNETIC SNAP ON</span>
+                  <span>VRAM CACHE: 14.2 / 20.0 MIB</span>
+                </div>
+                <div class="tl-surface" id="tl-surface">
+                  <div class="tl-ruler mono" id="tl-ruler">
+                    <span>00:00</span><span>00:09</span><span>00:18</span><span>00:27</span><span>00:36</span><span>00:45</span>
+                  </div>
+                  <div class="tl-clips-row" id="tl-clips-row"></div>
+                  <div class="ab-overlay" id="ab-overlay"></div>
+                  <div class="playhead-line" id="sim-playhead" style="left:27%;">
+                    <div class="playhead-cap"></div>
+                  </div>
+                </div>
+              </div>
             </div>
-            <div class="tl-playhead" id="tl-playhead"></div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section class="metrics-strip mono">
+      <div class="metric-cell">
+        <div class="metric-val">&lt; 40<span class="accent">ms</span></div>
+        <div class="metric-lbl">Cold Startup &amp; &lt;2ms MP4 Probe</div>
+      </div>
+      <div class="metric-cell">
+        <div class="metric-val">20<span class="accent">MiB</span></div>
+        <div class="metric-lbl">Strict Bounded GPU VRAM Cap</div>
+      </div>
+      <div class="metric-cell">
+        <div class="metric-val">10&ndash;20<span class="accent">&times;</span></div>
+        <div class="metric-lbl">NVENC / AMF / QSV / Metal Export</div>
+      </div>
+      <div class="metric-cell">
+        <div class="metric-val">0<span class="accent">!</span></div>
+        <div class="metric-lbl">Unsafe Blocks &middot; Zero Telemetry</div>
       </div>
     </section>
 
@@ -512,14 +843,14 @@
           <h2>Built like a hardware deck.<br/>Engineered in 100% Safe Rust.</h2>
         </div>
         <p style="color:var(--muted);max-width:420px;font-size:0.92rem;">
-          Every bloated WebView and Electron layer stripped away. Pure Safe Rust, native GPU rendering, and strict memory bounds.
+          Zero Electron. Zero WebView2. Pure Safe Rust, native GPU shaders, and strict memory bounds.
         </p>
       </div>
       <div class="grid-3">
         <div class="cell">
           <div class="cell-num mono">01 / ZERO-COPY CUT</div>
-          <h3>Instant Lossless Export</h3>
-          <p>Trim, split, reorder, and export MP4/MOV/MKV streams without re-encoding (<code>-c copy</code>), or switch to GPU H.264 / Studio HEVC when needed.</p>
+          <h3>Instant Lossless + GPU Export</h3>
+          <p>Cut and join MP4/MOV/MKV streams in under a second (<code>-c copy</code>), or export via hardware <code>NVENC</code> / <code>AMF</code> / <code>QSV</code> / <code>VideoToolbox</code> with atomic file writes.</p>
         </div>
         <div class="cell">
           <div class="cell-num mono">02 / PURE-RUST PROBE</div>
@@ -539,7 +870,7 @@
         <div class="cell">
           <div class="cell-num mono">05 / 120HZ GPUI</div>
           <h3>DirectX 11 &amp; Metal Native</h3>
-          <p>Powered by Zed's GPUI. Cold startup under 40 ms, instant scrub fallback, 1-click A&ndash;B trim, and multi-section grouping with zero Chromium RAM.</p>
+          <p>Powered by Zed's GPUI. Instant scrub fallback, 1-click A&ndash;B trim, multi-clip reordering, and zero Chromium RAM spikes.</p>
         </div>
         <div class="cell">
           <div class="cell-num mono">06 / LOCAL-FIRST</div>
@@ -657,61 +988,260 @@
   </div>
 
   <script>
-    let mockTime = 12;
-    let mockMuted = false;
-    let mockAB = true;
-    let mockTimer = null;
+    // --- 1:1 Interactive SKIVE 60FPS Canvas + Timeline Simulator ---
+    const DURATION = 45.0;
+    let simTime = 12.15;
+    let simPlaying = true;
+    let simSpeed = 1.0;
+    let simMuted = false;
+    let simAB = true;
+    let simPreset = { name: 'Lossless Copy (-c copy)', time: '0.28s' };
+    let clips = [
+      { id: 1, start: 0, end: 22.5, label: 'CLIP 01 · INTRO' },
+      { id: 2, start: 22.5, end: 45.0, label: 'CLIP 02 · CLUTCH' }
+    ];
+    let selectedClipId = 1;
+    let draggingTl = false;
+    let lastFrameTs = performance.now();
+    let toastTimer = null;
 
-    function renderMock() {
-      const mm = String(Math.floor(mockTime / 60)).padStart(2, '0');
-      const ss = String(mockTime % 60).padStart(2, '0');
-      const pct = 6 + (mockTime / 45) * 88;
-      document.getElementById('mock-clock').textContent = `${mm}:${ss} / 00:45`;
-      document.getElementById('mock-osd-tc').textContent = `${mm}:${ss} / 00:45`;
-      document.getElementById('mock-kf').textContent = mockTime % 4 === 0 ? 'KEYFRAME' : 'FRAME';
-      document.getElementById('mock-beam').style.left = `${pct}%`;
-      document.getElementById('tl-playhead').style.left = `${pct}%`;
-      document.getElementById('mock-status').textContent =
-        mockMuted ? 'ZERO-COPY GPU PREVIEW · AUDIO MUTED' : 'ZERO-COPY GPU PREVIEW · AUDIO 85%';
+    const canvas = document.getElementById('skive-canvas');
+    const ctx = canvas.getContext('2d');
+    const tlSurface = document.getElementById('tl-surface');
+    const tlClipsRow = document.getElementById('tl-clips-row');
+    const tlRuler = document.getElementById('tl-ruler');
+
+    // Populate I-frame diamond markers on ruler
+    for (let i = 1; i < 15; i++) {
+      const d = document.createElement('i');
+      d.className = 'kf-diamond';
+      d.style.left = `${(i / 15) * 100}%`;
+      tlRuler.appendChild(d);
     }
 
-    function skipMock(delta) {
-      mockTime = Math.max(0, Math.min(45, mockTime + delta));
-      renderMock();
+    function fmtTC(t) {
+      const clamped = Math.max(0, Math.min(DURATION, t));
+      const mm = String(Math.floor(clamped / 60)).padStart(2, '0');
+      const ss = String(Math.floor(clamped % 60)).padStart(2, '0');
+      const ff = String(Math.floor((clamped % 1) * 30)).padStart(2, '0');
+      return `${mm}:${ss}:${ff}`;
     }
 
-    function toggleMockMute() {
-      mockMuted = !mockMuted;
-      document.getElementById('mute-btn').textContent = mockMuted ? 'MUTED' : 'AUDIO 85%';
-      renderMock();
+    function renderClipsDOM() {
+      tlClipsRow.innerHTML = '';
+      clips.forEach((c, idx) => {
+        const pct = ((c.end - c.start) / DURATION) * 100;
+        const el = document.createElement('div');
+        el.className = `tl-clip${c.id === selectedClipId ? ' selected' : ''}`;
+        el.style.width = `${pct}%`;
+        el.onclick = (e) => {
+          e.stopPropagation();
+          selectedClipId = c.id;
+          renderClipsDOM();
+        };
+
+        const head = document.createElement('div');
+        head.className = 'clip-head mono';
+        head.innerHTML = `<span>${c.label}</span><span style="color:#71717a;">${(c.end - c.start).toFixed(1)}s</span>`;
+
+        const wave = document.createElement('div');
+        wave.className = 'clip-wave';
+        const bars = Math.max(8, Math.round(pct * 1.15));
+        for (let b = 0; b < bars; b++) {
+          const bar = document.createElement('i');
+          const seed = (idx * 31 + b * 17 + c.start * 7);
+          const h = 14 + Math.abs(Math.sin(seed * 0.27) * 58 + Math.cos(seed * 0.71) * 24);
+          bar.style.height = `${Math.min(96, Math.round(h))}%`;
+          wave.appendChild(bar);
+        }
+
+        el.appendChild(head);
+        el.appendChild(wave);
+        tlClipsRow.appendChild(el);
+      });
+      document.getElementById('tl-meta').textContent =
+        `DRAG TIMELINE TO SCRUB · ${clips.length} CLIPS · MAGNETIC SNAP ON`;
     }
 
-    function toggleMockPlay() {
-      const btn = document.getElementById('play-btn');
-      if (mockTimer) {
-        clearInterval(mockTimer);
-        mockTimer = null;
-        btn.innerHTML = '&#9654;';
-      } else {
-        btn.innerHTML = '&#10074;&#10074;';
-        mockTimer = setInterval(() => {
-          mockTime = (mockTime + 1) % 46;
-          renderMock();
-        }, 350);
+    function drawCinemaFrame(t) {
+      const w = canvas.width;
+      const h = canvas.height;
+
+      // Deep studio gradient background
+      const bg = ctx.createLinearGradient(0, 0, w, h);
+      bg.addColorStop(0, '#050507');
+      bg.addColorStop(0.5, '#0c0c10');
+      bg.addColorStop(1, '#040406');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Perspective 3D motion grid (moves smoothly with playhead time!)
+      ctx.save();
+      const horizonY = h * 0.56;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.lineWidth = 1;
+      for (let i = -8; i <= 8; i++) {
+        ctx.beginPath();
+        ctx.moveTo(w / 2 + i * 32, horizonY);
+        ctx.lineTo(w / 2 + i * 165, h);
+        ctx.stroke();
       }
+      const speedPhase = (t * 1.4) % 1;
+      for (let r = 0; r < 8; r++) {
+        const p = (r + speedPhase) / 8;
+        const y = horizonY + Math.pow(p, 1.85) * (h - horizonY);
+        ctx.strokeStyle = `rgba(255, 255, 255, ${(0.03 + p * 0.14).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
+
+      // Kinetic cinema light sweep + surgical signal red laser slice
+      const cx = w * (0.25 + 0.5 * (0.5 + 0.5 * Math.sin(t * 0.85)));
+      const cy = h * (0.42 + 0.08 * Math.cos(t * 1.3));
+      const glow = ctx.createRadialGradient(cx, cy, 8, cx, cy, 240);
+      glow.addColorStop(0, 'rgba(255, 59, 48, 0.34)');
+      glow.addColorStop(0.45, 'rgba(255, 255, 255, 0.08)');
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, w, h);
+
+      // Dynamic geometric kinetic sculpture (changes per clip!)
+      const activeClip = clips.find(c => t >= c.start && t <= c.end) || clips[0];
+      const clipIdx = clips.indexOf(activeClip);
+      ctx.translate(w / 2, h * 0.44);
+      ctx.rotate(t * 0.35 + clipIdx * 0.8);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-68, -68, 136, 136);
+      ctx.rotate(-t * 0.7);
+      ctx.strokeStyle = '#ff3b30';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(-98, 56);
+      ctx.lineTo(98, -56);
+      ctx.stroke();
+      ctx.restore();
+
+      // Audio-reactive live spectrum bars at bottom of monitor
+      const barCount = 36;
+      const bw = 5;
+      const gap = 4;
+      const totalW = barCount * (bw + gap);
+      const startX = (w - totalW) / 2;
+      for (let i = 0; i < barCount; i++) {
+        const amp = simMuted ? 3 : 6 + Math.abs(Math.sin(t * 6.5 + i * 0.42) * 26 + Math.cos(t * 3.1 + i * 0.8) * 14);
+        ctx.fillStyle = i % 9 === 0 ? '#ff3b30' : 'rgba(255, 255, 255, 0.55)';
+        ctx.fillRect(startX + i * (bw + gap), h - 22 - amp, bw, amp);
+      }
+
+      // Center safe-frame reticle
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(26, 26, w - 52, h - 52);
     }
 
-    function toggleMockAB() {
-      mockAB = !mockAB;
-      document.getElementById('ab-band').style.opacity = mockAB ? '1' : '0';
-      document.getElementById('ab-btn').classList.toggle('inv', mockAB);
+    function updateHUD() {
+      const tc = fmtTC(simTime);
+      document.getElementById('osd-tc').textContent = `${tc} / 00:45:00`;
+      document.getElementById('sim-clock').innerHTML = `${tc} <span>/ 00:45:00</span>`;
+      const isKf = Math.abs((simTime % 3.0)) < 0.16;
+      document.getElementById('osd-kf').textContent = isKf ? 'I-FRAME SNAP · 120 HZ GPU' : 'LIVE BGRA · 120 HZ GPU';
+      document.getElementById('sim-playhead').style.left = `${(simTime / DURATION) * 100}%`;
+      document.getElementById('canvas-box').classList.toggle('playing', simPlaying);
+      document.getElementById('sim-play').innerHTML = simPlaying ? '&#10074;&#10074;' : '&#9654;';
     }
 
+    function tick(now) {
+      const dt = Math.min(0.05, (now - lastFrameTs) / 1000);
+      lastFrameTs = now;
+      if (simPlaying && !draggingTl) {
+        simTime = (simTime + dt * simSpeed) % DURATION;
+      }
+      drawCinemaFrame(simTime);
+      updateHUD();
+      requestAnimationFrame(tick);
+    }
+
+    function scrubFromPointer(clientX) {
+      const rect = tlSurface.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      simTime = frac * DURATION;
+      updateHUD();
+    }
+
+    tlSurface.addEventListener('pointerdown', (e) => {
+      draggingTl = true;
+      tlSurface.setPointerCapture(e.pointerId);
+      scrubFromPointer(e.clientX);
+    });
+    tlSurface.addEventListener('pointermove', (e) => {
+      if (draggingTl) scrubFromPointer(e.clientX);
+    });
+    tlSurface.addEventListener('pointerup', () => { draggingTl = false; });
+
+    function toggleSimPlay() { simPlaying = !simPlaying; updateHUD(); }
+    function skipSim(delta) { simTime = Math.max(0, Math.min(DURATION, simTime + delta)); updateHUD(); }
+    function cycleSimSpeed() {
+      simSpeed = simSpeed === 1.0 ? 2.0 : simSpeed === 2.0 ? 0.5 : 1.0;
+      document.getElementById('sim-speed').textContent = `${simSpeed.toFixed(1)}x`;
+    }
+    function toggleSimMute() {
+      simMuted = !simMuted;
+      document.getElementById('sim-mute').textContent = simMuted ? 'Muted' : 'Audio 85%';
+    }
+    function toggleSimAB() {
+      simAB = !simAB;
+      document.getElementById('ab-overlay').style.opacity = simAB ? '1' : '0';
+      document.getElementById('sim-ab').classList.toggle('active', simAB);
+    }
+    function splitAtPlayhead() {
+      const idx = clips.findIndex(c => simTime > c.start + 1.2 && simTime < c.end - 1.2);
+      if (idx === -1) return;
+      const c = clips[idx];
+      const nextId = Math.max(...clips.map(x => x.id)) + 1;
+      clips.splice(idx, 1,
+        { id: c.id, start: c.start, end: simTime, label: c.label },
+        { id: nextId, start: simTime, end: c.end, label: `CLIP 0${clips.length + 1} · CUT` }
+      );
+      selectedClipId = nextId;
+      renderClipsDOM();
+      showToast(`Split at ${fmtTC(simTime)} — ${clips.length} clips ready`);
+    }
+    function resetDemoClips() {
+      clips = [
+        { id: 1, start: 0, end: 22.5, label: 'CLIP 01 · INTRO' },
+        { id: 2, start: 22.5, end: 45.0, label: 'CLIP 02 · CLUTCH' }
+      ];
+      selectedClipId = 1;
+      renderClipsDOM();
+    }
+    function setPreset(btn, name, time) {
+      document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      simPreset = { name, time };
+    }
+    function showToast(msg) {
+      const t = document.getElementById('osd-toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+    }
+    function simulateSave() {
+      showToast(`Exported ${clips.length} clips in ${simPreset.time} — ${simPreset.name}`);
+    }
+
+    renderClipsDOM();
+    requestAnimationFrame(tick);
+
+    // --- Live GitHub Release Version Sync ---
     let releaseMeta = {
       version: 'v0.2.6',
       repo: 'PMiguelP/skive',
-      windows_url: 'https://github.com/PMiguelP/skive/releases/download/v0.2.4/skive-v0.2.4-windows-x64.exe',
-      macos_url: 'https://github.com/PMiguelP/skive/releases/download/v0.2.4/skive-v0.2.4-macos.zip'
+      windows_url: 'https://github.com/PMiguelP/skive/releases/download/v0.2.5/skive-v0.2.5-windows-x64.exe',
+      macos_url: 'https://github.com/PMiguelP/skive/releases/download/v0.2.5/skive-v0.2.5-macos.zip'
     };
 
     function applyVersionMeta(data) {
@@ -724,9 +1254,7 @@
     async function loadVersionMeta() {
       try {
         const res = await fetch(`./version.json?t=${Date.now()}`, { cache: 'no-store' });
-        if (res.ok) {
-          applyVersionMeta(await res.json());
-        }
+        if (res.ok) applyVersionMeta(await res.json());
       } catch (_) {}
 
       try {
@@ -750,7 +1278,7 @@
     loadVersionMeta();
 
     function startDownload(os) {
-      const ver = releaseMeta.version || 'v0.2.4';
+      const ver = releaseMeta.version || 'v0.2.5';
       if (os === 'windows' && releaseMeta.windows_url) {
         window.location.href = releaseMeta.windows_url;
         return;
