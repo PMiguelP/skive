@@ -1,7 +1,7 @@
 {
-  "version": "v0.2.3",
+  "version": "v0.2.4",
   "repo": "PMiguelP/skive",
-  "windows_url": "https://github.com/PMiguelP/skive/releases/download/v0.2.3/skive-v0.2.3-windows-x64.exe",
-  "macos_url": "https://github.com/PMiguelP/skive/releases/download/v0.2.3/skive-v0.2.3-macos.zip",
+  "windows_url": "https://github.com/PMiguelP/skive/releases/download/v0.2.4/skive-v0.2.4-windows-x64.exe",
+  "macos_url": "https://github.com/PMiguelP/skive/releases/download/v0.2.4/skive-v0.2.4-macos.zip",
   "updated_at": "2026-12-10"
 }
