@@ -1,0 +1,9 @@
+# Windows PE Security Hardening (DEP, High-Entropy ASLR, CET Shadow Stack, Control Flow Guard)
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+  "-C", "link-arg=/DYNAMICBASE",
+  "-C", "link-arg=/HIGHENTROPYVA",
+  "-C", "link-arg=/NXCOMPAT",
+  "-C", "link-arg=/CETCOMPAT",
+  "-C", "control-flow-guard=checks",
+]

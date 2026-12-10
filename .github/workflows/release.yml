@@ -173,7 +173,7 @@ jobs:
           github-artifact-id: ${{ needs.build-binaries.outputs.windows_artifact_id }}
           artifact-configuration-slug: windows-exe
           wait-for-completion: true
-          output-artifact-directory: release_assets
+          output-artifact-path: release_assets/skive-${{ needs.bump-version.outputs.tag }}-windows-x64.exe
 
       - name: Generate SHA-256 Checksums
         run: |
