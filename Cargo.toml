@@ -1,6 +1,6 @@
 [package]
 name = "skive"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 repository = "https://github.com/PMiguelP/skive"
 description = "SKIVE — Zero-copy lossless & GPU-accelerated video editor built in Rust + GPUI"
