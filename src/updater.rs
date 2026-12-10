@@ -95,6 +95,11 @@ fn http_get_text(url: &str) -> Option<String> {
     }
 }
 
+fn is_trusted_download_url(url: &str) -> bool {
+    url.starts_with("https://github.com/")
+        || url.starts_with("https://objects.githubusercontent.com/")
+}
+
 fn parse_website_manifest(json_str: &str, fallback_page: &str) -> Option<AvailableUpdate> {
     let parsed: WebsiteVersionJson = serde_json::from_str(json_str).ok()?;
     if !is_newer_version(CURRENT_VERSION, &parsed.version) {
@@ -106,7 +111,7 @@ fn parse_website_manifest(json_str: &str, fallback_page: &str) -> Option<Availab
     } else {
         parsed.macos_url
     };
-    let binary_url = if raw_bin.starts_with("http://") || raw_bin.starts_with("https://") {
+    let binary_url = if is_trusted_download_url(&raw_bin) {
         Some(raw_bin)
     } else {
         None
@@ -162,7 +167,8 @@ pub fn check_for_update() -> Option<AvailableUpdate> {
                         .assets
                         .into_iter()
                         .find(|a| a.name.to_ascii_lowercase().contains(asset_needle))
-                        .map(|a| a.browser_download_url);
+                        .map(|a| a.browser_download_url)
+                        .filter(|url| is_trusted_download_url(url));
 
                     return Some(AvailableUpdate {
                         tag: rel.tag_name,
@@ -185,19 +191,22 @@ pub fn check_for_update() -> Option<AvailableUpdate> {
         }
     }
 
-    // 3. Local dev server (`http://127.0.0.1:8173/version.json`) or workspace `website/version.json`
-    if let Some(body) = http_get_text("http://127.0.0.1:8173/version.json") {
-        if let Some(upd) = parse_website_manifest(&body, "http://127.0.0.1:8173/") {
-            return Some(upd);
+    // 3. Local dev server (`http://127.0.0.1:8173/version.json`) or workspace `website/version.json` (debug builds only)
+    #[cfg(debug_assertions)]
+    {
+        if let Some(body) = http_get_text("http://127.0.0.1:8173/version.json") {
+            if let Some(upd) = parse_website_manifest(&body, "http://127.0.0.1:8173/") {
+                return Some(upd);
+            }
         }
-    }
 
-    let local_manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("website")
-        .join("version.json");
-    if let Ok(body) = fs::read_to_string(&local_manifest) {
-        if let Some(upd) = parse_website_manifest(&body, "http://127.0.0.1:8173/") {
-            return Some(upd);
+        let local_manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("website")
+            .join("version.json");
+        if let Ok(body) = fs::read_to_string(&local_manifest) {
+            if let Some(upd) = parse_website_manifest(&body, "http://127.0.0.1:8173/") {
+                return Some(upd);
+            }
         }
     }
 
@@ -207,7 +216,11 @@ pub fn check_for_update() -> Option<AvailableUpdate> {
 /// Downloads and installs the new release binary in-place (Windows `.exe` self-swap & macOS atomic rename),
 /// or opens the release download page if no direct binary URL is attached.
 pub fn download_and_apply_update(update: &AvailableUpdate) -> Result<ApplyOutcome> {
-    let Some(bin_url) = update.binary_url.as_deref() else {
+    let Some(bin_url) = update
+        .binary_url
+        .as_deref()
+        .filter(|url| is_trusted_download_url(url))
+    else {
         return Ok(ApplyOutcome::OpenBrowser(update.page_url.clone()));
     };
 
@@ -321,5 +334,14 @@ mod tests {
         let upd = parse_website_manifest(sample_json, "http://127.0.0.1:8173/").unwrap();
         assert_eq!(upd.tag, "v99.0.1");
         assert!(upd.binary_url.is_some());
+
+        let untrusted_json = r#"{
+            "version": "v99.0.2",
+            "repo": "miguel/skive",
+            "windows_url": "http://example.com/fake.exe",
+            "macos_url": "https://evil.example/fake.zip"
+        }"#;
+        let untrusted = parse_website_manifest(untrusted_json, "https://github.com/PMiguelP/skive").unwrap();
+        assert!(untrusted.binary_url.is_none());
     }
 }

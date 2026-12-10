@@ -2,6 +2,7 @@
 name = "skive"
 version = "0.2.3"
 edition = "2021"
+license = "MIT"
 repository = "https://github.com/PMiguelP/skive"
 description = "SKIVE — Zero-copy lossless & GPU-accelerated video editor built in Rust + GPUI"
 

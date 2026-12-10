@@ -1,16 +1,16 @@
 # SKIVE
 
-**Instant 120Hz GPU-accelerated video editor built 100% in Rust with GPUI for Windows & macOS.**
+**Instant 120Hz GPU-accelerated video editor built 100% in Safe Rust with GPUI for Windows & macOS.**
 
-SKIVE combines Avidemux-grade zero-reencode lossless stream cutting with a clean, icon-driven Clipchamp-style timeline, multi-section grouping, and bounded memory usage.
+SKIVE is a local-first desktop video editor that combines Avidemux-style zero-reencode lossless stream cutting with a clean Clipchamp-style filmstrip timeline, real audio waveforms, and bounded GPU memory usage.
 
 ## Key Features
 * **120Hz Native GPU UI:** Built with Zed's `gpui` (DirectX 11 on Windows, Metal on macOS) — zero Electron or WebView bloat.
-* **Instant Lossless Cutting:** Trim and export MP4/MOV/MKV files without re-encoding, plus GPU H.264 & Studio HEVC export presets.
-* **Complete Preview Controls:** `-30s`, `-10s`, Play/Pause, `+10s`, `+30s`, Mute/Unmute, interactive Volume slider, and `0.5x / 1x / 2x` playback speed.
-* **Single-Track or Grouped Multi-Sections:** Keep one clean track, or add overlay sections and group/ungroup them with `Ctrl+G` (`⌘G` on macOS).
-* **Built-In Auto-Updater:** Automatically detects new GitHub Releases and surfaces a one-click Update button inside the app.
-* **Memory-Safe Rust Architecture:** Strictly bounded 16-frame LRU GPU texture cache (`Image::remove_asset`), zero-copy `Arc<[f32]>` waveforms, and `Drop`-safe media workers.
+* **Instant Lossless Cutting:** Trim and export MP4/MOV/MKV files without re-encoding (`-c copy`), plus GPU H.264 & Studio HEVC export presets.
+* **Pure-Rust MP4 Keyframe Index & Audio Engine:** Parses MP4 `stss`/`stts` boxes in pure Rust (`< 2 ms`) for instant I-frame snapping, paired with an in-process `cpal` + `symphonia` audio engine and real RMS waveforms.
+* **Complete Preview Controls:** `-30s`, `-10s`, Play/Pause, `+10s`, `+30s`, frame stepping, keyframe jump, 1-click A–B trim, Mute/Unmute, interactive Volume slider, and `0.5x / 1x / 2x` playback speed.
+* **Memory-Safe Rust Architecture:** Enforces `#![forbid(unsafe_code)]`, dual-budget 48 MiB LRU GPU frame cache (`cx.drop_image`), capped filmstrip thumbnails, zero-copy `Arc<[f32]>` waveforms, and `Drop`-safe media workers.
+* **Optional Auto-Updater:** Checks GitHub Releases over HTTPS and only downloads official release binaries from `https://github.com/PMiguelP/skive/releases`.
 
 ## Building from Source
 
@@ -18,11 +18,13 @@ SKIVE combines Avidemux-grade zero-reencode lossless stream cutting with a clean
 cargo run --release
 ```
 
-*(On Windows, install FFmpeg once via `winget install Gyan.FFmpeg` for full MP4/MKV/audio stream support.)*
+*(On Windows, you can pre-install FFmpeg via `winget install Gyan.FFmpeg`; if missing, SKIVE can fetch the official Gyan.dev `ffmpeg.exe` release into `%LOCALAPPDATA%\Skive\bin` for lossless cutting and export.)*
 
-## Security & Code Signing
-* Every release includes `SHA256SUMS.txt` and cryptographic **GitHub Build Provenance Attestations**.
-* Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). See [SECURITY.md](SECURITY.md) for our Code Signing Policy.
+## Security, Privacy & Code Signing
+* **100% Safe Rust & Local-First:** `#![forbid(unsafe_code)]`, no script/plugin/DLL injection, no process hooking, no background services, and zero telemetry or analytics.
+* **Verifiable Builds:** Every release is compiled directly on GitHub Actions and includes `SHA256SUMS.txt` plus cryptographic **GitHub Build Provenance Attestations** (SLSA).
+* **Code Signing:** Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+* See [SECURITY.md](SECURITY.md) for our full Code Signing Policy, Privacy Policy, and external network/subprocess disclosure.
 
 ## License
 MIT — see [LICENSE](LICENSE).

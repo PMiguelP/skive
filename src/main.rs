@@ -1156,9 +1156,9 @@ impl SkiveEditor {
             .w_full()
             .pl(left_pad)
             .pr_4()
-            .bg(rgb(0x171815))
+            .bg(rgb(0x0A0A0B))
             .border_b_1()
-            .border_color(rgb(0x2A2D26))
+            .border_color(rgb(0x1C1C1F))
             .flex()
             .items_center()
             .justify_between()
@@ -1173,7 +1173,7 @@ impl SkiveEditor {
                         div()
                             .text_sm()
                             .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(0xE5E5DF))
+                            .text_color(rgb(0xFFFFFF))
                             .child("SKIVE"),
                     )
                     .child(icon_only_btn(
@@ -1189,20 +1189,20 @@ impl SkiveEditor {
                         div()
                             .h(px(16.))
                             .w(px(1.))
-                            .bg(rgb(0x2E312A)),
+                            .bg(rgb(0x1F1F23)),
                     )
                     .child(
                         div()
                             .text_xs()
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(0xD6D7CF))
+                            .text_color(rgb(0xE4E4E7))
                             .child(title),
                     )
                     .when_some(media_dim, |el, dim| {
                         el.child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(0x83867C))
+                                .text_color(rgb(0x71717A))
                                 .child(dim),
                         )
                     }),
@@ -1225,11 +1225,11 @@ impl SkiveEditor {
                                 .px_2p5()
                                 .py_1()
                                 .rounded(px(5.))
-                                .bg(rgb(0x3D4226))
+                                .bg(rgb(0x3F3F46))
                                 .border_1()
-                                .border_color(rgb(0x6D7545))
+                                .border_color(rgb(0x71717A))
                                 .cursor_pointer()
-                                .hover(|s| s.bg(rgb(0x4D5330)))
+                                .hover(|s| s.bg(rgb(0x52525B)))
                                 .flex()
                                 .items_center()
                                 .gap_1p5()
@@ -1240,13 +1240,13 @@ impl SkiveEditor {
                                     svg()
                                         .path("icons/update.svg")
                                         .size(px(13.))
-                                        .text_color(rgb(0xE5E5DF)),
+                                        .text_color(rgb(0xFFFFFF)),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
                                         .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(rgb(0xE5E5DF))
+                                        .text_color(rgb(0xFFFFFF))
                                         .child(label),
                                 ),
                         )
@@ -1263,27 +1263,27 @@ impl SkiveEditor {
                             .id("btn-export")
                             .px_3()
                             .py_1p5()
-                            .rounded(px(5.))
-                            .bg(rgb(0x5A6037))
+                            .rounded(px(4.))
+                            .bg(rgb(0xFFFFFF))
                             .border_1()
-                            .border_color(rgb(0x767E4A))
+                            .border_color(rgb(0xFFFFFF))
                             .flex()
                             .items_center()
                             .gap_1p5()
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(0x6A7142)))
+                            .hover(|s| s.bg(rgb(0xE4E4E7)))
                             .on_click(cx.listener(|this, _, _, cx| this.trigger_export(cx)))
                             .child(
                                 svg()
                                     .path("icons/export.svg")
                                     .size(px(13.))
-                                    .text_color(rgb(0xF3F4EC)),
+                                    .text_color(rgb(0x000000)),
                             )
                             .child(
                                 div()
                                     .text_xs()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(0xF3F4EC))
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(rgb(0x000000))
                                     .child(if self.is_busy { "Saving…" } else { "Save Video" }),
                             ),
                     ),
@@ -1303,9 +1303,9 @@ impl SkiveEditor {
                 div()
                     .w(px(46.))
                     .h_full()
-                    .bg(rgb(0x171815))
+                    .bg(rgb(0x0A0A0B))
                     .border_r_1()
-                    .border_color(rgb(0x2A2D26))
+                    .border_color(rgb(0x1C1C1F))
                     .py_3()
                     .flex()
                     .flex_col()
@@ -1352,9 +1352,9 @@ impl SkiveEditor {
                     div()
                         .w(px(240.))
                         .h_full()
-                        .bg(rgb(0x1B1D19))
+                        .bg(rgb(0x0E0E10))
                         .border_r_1()
-                        .border_color(rgb(0x2A2D26))
+                        .border_color(rgb(0x1C1C1F))
                         .p_3p5()
                         .flex()
                         .flex_col()
@@ -1368,7 +1368,7 @@ impl SkiveEditor {
                                     div()
                                         .text_xs()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(0x8F9187))
+                                        .text_color(rgb(0xA1A1AA))
                                         .child("MEDIA"),
                                 )
                                 .child(
@@ -1376,11 +1376,11 @@ impl SkiveEditor {
                                         .id("btn-drop-import")
                                         .p_3()
                                         .rounded(px(6.))
-                                        .bg(rgb(0x22241F))
+                                        .bg(rgb(0x121214))
                                         .border_1()
-                                        .border_color(rgb(0x32352D))
+                                        .border_color(rgb(0x27272A))
                                         .cursor_pointer()
-                                        .hover(|s| s.border_color(rgb(0x767E4A)))
+                                        .hover(|s| s.border_color(rgb(0x52525B)))
                                         .on_click(
                                             cx.listener(|this, _, _, cx| this.prompt_open_video(cx)),
                                         )
@@ -1392,19 +1392,19 @@ impl SkiveEditor {
                                             svg()
                                                 .path("icons/folder.svg")
                                                 .size(px(18.))
-                                                .text_color(rgb(0xA4AD70)),
+                                                .text_color(rgb(0xD4D4D8)),
                                         )
                                         .child(
                                             div()
                                                 .text_xs()
                                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(rgb(0xE5E5DF))
+                                                .text_color(rgb(0xFFFFFF))
                                                 .child("Open Video File"),
                                         )
                                         .child(
                                             div()
                                                 .text_xs()
-                                                .text_color(rgb(0x83867C))
+                                                .text_color(rgb(0x71717A))
                                                 .child("MP4, MOV, MKV"),
                                         ),
                                 )
@@ -1414,11 +1414,11 @@ impl SkiveEditor {
                                         .py_1p5()
                                         .px_3()
                                         .rounded(px(5.))
-                                        .bg(rgb(0x22241F))
+                                        .bg(rgb(0x121214))
                                         .border_1()
-                                        .border_color(rgb(0x32352D))
+                                        .border_color(rgb(0x27272A))
                                         .cursor_pointer()
-                                        .hover(|s| s.bg(rgb(0x2B2E27)))
+                                        .hover(|s| s.bg(rgb(0x18181B)))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.generate_and_load_demo(cx)
                                         }))
@@ -1430,12 +1430,12 @@ impl SkiveEditor {
                                             svg()
                                                 .path("icons/film.svg")
                                                 .size(px(13.))
-                                                .text_color(rgb(0xA4AD70)),
+                                                .text_color(rgb(0xD4D4D8)),
                                         )
                                         .child(
                                             div()
                                                 .text_xs()
-                                                .text_color(rgb(0xD6D7CF))
+                                                .text_color(rgb(0xE4E4E7))
                                                 .child("Load 36s Demo"),
                                         ),
                                 )
@@ -1444,9 +1444,9 @@ impl SkiveEditor {
                                         div()
                                             .p_2p5()
                                             .rounded(px(6.))
-                                            .bg(rgb(0x22241F))
+                                            .bg(rgb(0x121214))
                                             .border_1()
-                                            .border_color(rgb(0x30332C))
+                                            .border_color(rgb(0x242428))
                                             .flex()
                                             .flex_col()
                                             .gap_1p5()
@@ -1459,13 +1459,13 @@ impl SkiveEditor {
                                                         div()
                                                             .text_xs()
                                                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                            .text_color(rgb(0x8F9187))
+                                                            .text_color(rgb(0xA1A1AA))
                                                             .child("CLIP INFO"),
                                                     )
                                                     .child(
                                                         div()
                                                             .text_xs()
-                                                            .text_color(rgb(0xA4AD70))
+                                                            .text_color(rgb(0xD4D4D8))
                                                             .child(format!(
                                                                 "{}  {} FPS",
                                                                 gpu_backend_label(),
@@ -1476,7 +1476,7 @@ impl SkiveEditor {
                                             .child(
                                                 div()
                                                     .text_xs()
-                                                    .text_color(rgb(0xE5E5DF))
+                                                    .text_color(rgb(0xFFFFFF))
                                                     .child(format!(
                                                         "{}×{}  {:.0} fps  {}",
                                                         media.width,
@@ -1488,7 +1488,7 @@ impl SkiveEditor {
                                             .child(
                                                 div()
                                                     .text_xs()
-                                                    .text_color(rgb(0x8F9187))
+                                                    .text_color(rgb(0xA1A1AA))
                                                     .child(format!(
                                                         "{} cuts  {:.1}/{:.0} MB RAM",
                                                         media.keyframes.len(),
@@ -1501,14 +1501,14 @@ impl SkiveEditor {
                                                     .w_full()
                                                     .h(px(3.))
                                                     .rounded(px(2.))
-                                                    .bg(rgb(0x2F322B))
+                                                    .bg(rgb(0x222226))
                                                     .overflow_hidden()
                                                     .child(
                                                         div()
                                                             .h_full()
                                                             .w(px((192.0 * budget_pct).max(6.0)))
                                                             .rounded(px(2.))
-                                                            .bg(rgb(0x5A6037)),
+                                                            .bg(rgb(0xFFFFFF)),
                                                     ),
                                             ),
                                     )
@@ -1524,7 +1524,7 @@ impl SkiveEditor {
                                             div()
                                                 .text_xs()
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(rgb(0x8F9187))
+                                                .text_color(rgb(0xA1A1AA))
                                                 .child("SAVE FORMAT"),
                                         )
                                         .children(
@@ -1545,14 +1545,14 @@ impl SkiveEditor {
                                                     .border_1()
                                                     .cursor_pointer()
                                                     .bg(if active {
-                                                        rgba(0x5A603744)
+                                                        rgba(0xFFFFFF1C)
                                                     } else {
-                                                        rgb(0x22241F)
+                                                        rgb(0x121214)
                                                     })
                                                     .border_color(if active {
-                                                        rgb(0x767E4A)
+                                                        rgb(0x52525B)
                                                     } else {
-                                                        rgb(0x30332C)
+                                                        rgb(0x242428)
                                                     })
                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                         this.export_preset = preset;
@@ -1566,9 +1566,9 @@ impl SkiveEditor {
                                                             .text_xs()
                                                             .font_weight(gpui::FontWeight::MEDIUM)
                                                             .text_color(if active {
-                                                                rgb(0xF3F4EC)
+                                                                rgb(0xFFFFFF)
                                                             } else {
-                                                                rgb(0xD6D7CF)
+                                                                rgb(0xE4E4E7)
                                                             })
                                                             .child(preset.short_label()),
                                                     )
@@ -1576,9 +1576,9 @@ impl SkiveEditor {
                                                         div()
                                                             .text_xs()
                                                             .text_color(if active {
-                                                                rgb(0xC2CA96)
+                                                                rgb(0xE4E4E7)
                                                             } else {
-                                                                rgb(0x83867C)
+                                                                rgb(0x71717A)
                                                             })
                                                             .child(preset.tag()),
                                                     )
@@ -1591,9 +1591,9 @@ impl SkiveEditor {
                                         div()
                                             .p_2p5()
                                             .rounded(px(5.))
-                                            .bg(rgba(0x5A603730))
+                                            .bg(rgba(0xFFFFFF14))
                                             .border_1()
-                                            .border_color(rgb(0x767E4A))
+                                            .border_color(rgb(0x52525B))
                                             .flex()
                                             .flex_col()
                                             .gap_1p5()
@@ -1601,7 +1601,7 @@ impl SkiveEditor {
                                             .child(
                                                 div()
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(rgb(0xD4DBB2))
+                                                    .text_color(rgb(0xFFFFFF))
                                                     .child(format!(
                                                         "Saved in {} ms",
                                                         rec.elapsed_ms
@@ -1609,7 +1609,7 @@ impl SkiveEditor {
                                             )
                                             .child(
                                                 div()
-                                                    .text_color(rgb(0x8F9187))
+                                                    .text_color(rgb(0xA1A1AA))
                                                     .truncate()
                                                     .child(rec.engine_used),
                                             )
@@ -1618,12 +1618,12 @@ impl SkiveEditor {
                                                     .id("btn-reveal")
                                                     .py_1()
                                                     .rounded(px(4.))
-                                                    .bg(rgb(0x5A6037))
-                                                    .text_color(rgb(0xF3F4EC))
-                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .bg(rgb(0xFFFFFF))
+                                                    .text_color(rgb(0x000000))
+                                                    .font_weight(gpui::FontWeight::BOLD)
                                                     .text_center()
                                                     .cursor_pointer()
-                                                    .hover(|s| s.bg(rgb(0x6A7142)))
+                                                    .hover(|s| s.bg(rgb(0xE4E4E7)))
                                                     .on_click(cx.listener(move |_, _, _, cx| {
                                                         cx.reveal_path(&out);
                                                     }))
@@ -1639,13 +1639,13 @@ impl SkiveEditor {
                                     div()
                                         .text_xs()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(0x8F9187))
+                                        .text_color(rgb(0xA1A1AA))
                                         .child("LAYERS & GROUPS"),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
-                                        .text_color(rgb(0x8F9187))
+                                        .text_color(rgb(0xA1A1AA))
                                         .child("Keep one simple track, or add an overlay layer and group clips together."),
                                 )
                                 .child(icon_label_btn(
@@ -1693,9 +1693,9 @@ impl SkiveEditor {
                                     div()
                                         .p_2p5()
                                         .rounded(px(5.))
-                                        .bg(rgb(0x22241F))
+                                        .bg(rgb(0x121214))
                                         .text_xs()
-                                        .text_color(rgb(0x8F9187))
+                                        .text_color(rgb(0xA1A1AA))
                                         .child("Shift+Click clips on the timeline to select multiple."),
                                 ),
                         }),
@@ -1722,7 +1722,7 @@ impl SkiveEditor {
         div()
             .flex_1()
             .h_full()
-            .bg(rgb(0x111210))
+            .bg(rgb(0x000000))
             .px_4()
             .pt_3()
             .pb_3()
@@ -1736,18 +1736,18 @@ impl SkiveEditor {
                     .flex_1()
                     .w_full()
                     .rounded(px(6.))
-                    .bg(rgb(0x161714))
+                    .bg(rgb(0x080809))
                     .border_1()
                     .border_color(if self.is_playing {
-                        rgb(0x5A6037)
+                        rgb(0xFFFFFF)
                     } else {
-                        rgb(0x2A2D26)
+                        rgb(0x1C1C1F)
                     })
                     .drag_over::<ExternalPaths>(|style, _, _, _| {
                         style
                             .border_2()
-                            .border_color(rgb(0x767E4A))
-                            .bg(rgba(0x5A603724))
+                            .border_color(rgb(0x52525B))
+                            .bg(rgba(0xFFFFFF10))
                     })
                     .on_drop(cx.listener(|this, external: &ExternalPaths, _, cx| {
                         if let Some(first) = external.paths().first() {
@@ -1780,13 +1780,13 @@ impl SkiveEditor {
                                             div()
                                                 .text_sm()
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(rgb(0xE5E5DF))
+                                                .text_color(rgb(0xFFFFFF))
                                                 .child("Drop a video file to start"),
                                         )
                                         .child(
                                             div()
                                                 .text_xs()
-                                                .text_color(rgb(0x83867C))
+                                                .text_color(rgb(0x71717A))
                                                 .child("MP4, MOV, MKV, WMV  —  lossless cut & trim"),
                                         ),
                                 )
@@ -1800,12 +1800,12 @@ impl SkiveEditor {
                                                 .id("hero-choose-video")
                                                 .px_3p5()
                                                 .py_1p5()
-                                                .rounded(px(5.))
-                                                .bg(rgb(0x5A6037))
+                                                .rounded(px(4.))
+                                                .bg(rgb(0xFFFFFF))
                                                 .border_1()
-                                                .border_color(rgb(0x767E4A))
+                                                .border_color(rgb(0xFFFFFF))
                                                 .cursor_pointer()
-                                                .hover(|s| s.bg(rgb(0x6A7142)))
+                                                .hover(|s| s.bg(rgb(0xE4E4E7)))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.prompt_open_video(cx)
                                                 }))
@@ -1816,13 +1816,13 @@ impl SkiveEditor {
                                                     svg()
                                                         .path("icons/folder.svg")
                                                         .size(px(14.))
-                                                        .text_color(rgb(0xF3F4EC)),
+                                                        .text_color(rgb(0x000000)),
                                                 )
                                                 .child(
                                                     div()
                                                         .text_xs()
-                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                        .text_color(rgb(0xF3F4EC))
+                                                        .font_weight(gpui::FontWeight::BOLD)
+                                                        .text_color(rgb(0x000000))
                                                         .child("Open Video"),
                                                 ),
                                         )
@@ -1832,11 +1832,11 @@ impl SkiveEditor {
                                                 .px_3p5()
                                                 .py_1p5()
                                                 .rounded(px(5.))
-                                                .bg(rgb(0x22241F))
+                                                .bg(rgb(0x121214))
                                                 .border_1()
-                                                .border_color(rgb(0x34382F))
+                                                .border_color(rgb(0x2E2E33))
                                                 .cursor_pointer()
-                                                .hover(|s| s.bg(rgb(0x2B2E27)))
+                                                .hover(|s| s.bg(rgb(0x18181B)))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.generate_and_load_demo(cx)
                                                 }))
@@ -1847,13 +1847,13 @@ impl SkiveEditor {
                                                     svg()
                                                         .path("icons/film.svg")
                                                         .size(px(14.))
-                                                        .text_color(rgb(0xA4AD70)),
+                                                        .text_color(rgb(0xD4D4D8)),
                                                 )
                                                 .child(
                                                     div()
                                                         .text_xs()
                                                         .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(rgb(0xD6D7CF))
+                                                        .text_color(rgb(0xE4E4E7))
                                                         .child("Load 36s Demo"),
                                                 ),
                                         ),
@@ -1871,12 +1871,12 @@ impl SkiveEditor {
                                     svg()
                                         .path("icons/film.svg")
                                         .size(px(24.))
-                                        .text_color(rgb(0x8E975B)),
+                                        .text_color(rgb(0xA1A1AA)),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
-                                        .text_color(rgb(0x8F9187))
+                                        .text_color(rgb(0xA1A1AA))
                                         .child("Loading frame…"),
                                 ),
                         )
@@ -1891,9 +1891,9 @@ impl SkiveEditor {
                                 .px_2()
                                 .py_1()
                                 .rounded(px(4.))
-                                .bg(rgba(0x111210CC))
+                                .bg(rgba(0x000000CC))
                                 .border_1()
-                                .border_color(rgba(0x2F322BCC))
+                                .border_color(rgba(0x18181BCC))
                                 .flex()
                                 .items_center()
                                 .gap_2()
@@ -1902,11 +1902,11 @@ impl SkiveEditor {
                                         .text_xs()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(if on_kf {
-                                            rgb(0xC2CA96)
+                                            rgb(0xE4E4E7)
                                         } else if has_keyframes {
-                                            rgb(0x8F9187)
+                                            rgb(0xA1A1AA)
                                         } else {
-                                            rgb(0xA4AD70)
+                                            rgb(0xD4D4D8)
                                         })
                                         .child(if on_kf {
                                             "KEYFRAME"
@@ -1920,13 +1920,13 @@ impl SkiveEditor {
                                     div()
                                         .text_xs()
                                         .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(rgb(0xE5E5DF))
+                                        .text_color(rgb(0xFFFFFF))
                                         .child(format_timecode(playhead, fps)),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
-                                        .text_color(rgb(0x83867C))
+                                        .text_color(rgb(0x71717A))
                                         .child(format!("{}×{}", media.width, media.height)),
                                 ),
                         )
@@ -1941,9 +1941,9 @@ impl SkiveEditor {
                                 .px_2()
                                 .py_1()
                                 .rounded(px(4.))
-                                .bg(rgba(0x111210CC))
+                                .bg(rgba(0x000000CC))
                                 .border_1()
-                                .border_color(rgba(0xB85A4A88))
+                                .border_color(rgba(0xFF3B3055))
                                 .flex()
                                 .items_center()
                                 .gap_1p5()
@@ -1951,12 +1951,12 @@ impl SkiveEditor {
                                     svg()
                                         .path("icons/volume-mute.svg")
                                         .size(px(13.))
-                                        .text_color(rgb(0xC86B5B)),
+                                        .text_color(rgb(0xFF3B30)),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
-                                        .text_color(rgb(0xDF9E93))
+                                        .text_color(rgb(0xFF6961))
                                         .child("Muted"),
                                 ),
                         )
@@ -1969,9 +1969,9 @@ impl SkiveEditor {
                     .w_full()
                     .px_3p5()
                     .rounded(px(6.))
-                    .bg(rgb(0x1B1D19))
+                    .bg(rgb(0x0E0E10))
                     .border_1()
-                    .border_color(rgb(0x2A2D26))
+                    .border_color(rgb(0x1C1C1F))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -2034,7 +2034,7 @@ impl SkiveEditor {
                                                         size: size(bounds.size.width, px(4.)),
                                                     },
                                                     px(2.),
-                                                    rgb(0x2F322B),
+                                                    rgb(0x222226),
                                                     px(0.),
                                                     gpui::transparent_black(),
                                                     Default::default(),
@@ -2047,7 +2047,7 @@ impl SkiveEditor {
                                                             size: size(fill_w, px(4.)),
                                                         },
                                                         px(2.),
-                                                        rgb(0x6D7545),
+                                                        rgb(0x71717A),
                                                         px(0.),
                                                         gpui::transparent_black(),
                                                         Default::default(),
@@ -2066,7 +2066,7 @@ impl SkiveEditor {
                                                         size: size(px(9.), px(9.)),
                                                     },
                                                     px(4.5),
-                                                    rgb(0xE5E5DF),
+                                                    rgb(0xFFFFFF),
                                                     px(0.),
                                                     gpui::transparent_black(),
                                                     Default::default(),
@@ -2079,7 +2079,7 @@ impl SkiveEditor {
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(0x8F9187))
+                                    .text_color(rgb(0xA1A1AA))
                                     .child(format!("{}%", (eff_vol * 100.0).round() as u32)),
                             ),
                     )
@@ -2113,12 +2113,12 @@ impl SkiveEditor {
                                     .id("btn-play-main")
                                     .w(px(40.))
                                     .h(px(30.))
-                                    .rounded(px(5.))
-                                    .bg(rgb(0x5A6037))
+                                    .rounded(px(4.))
+                                    .bg(rgb(0xFFFFFF))
                                     .border_1()
-                                    .border_color(rgb(0x767E4A))
+                                    .border_color(rgb(0xFFFFFF))
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(0x6A7142)))
+                                    .hover(|s| s.bg(rgb(0xE4E4E7)))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -2133,7 +2133,7 @@ impl SkiveEditor {
                                                 "icons/play.svg"
                                             })
                                             .size(px(14.))
-                                            .text_color(rgb(0xF3F4EC)),
+                                            .text_color(rgb(0x000000)),
                                     ),
                             )
                             .child(skip_pill_btn(
@@ -2167,7 +2167,7 @@ impl SkiveEditor {
                                 div()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rgb(0xE5E5DF))
+                                    .text_color(rgb(0xFFFFFF))
                                     .child(format!(
                                         "{} / {}",
                                         format_timecode(playhead, fps),
@@ -2180,14 +2180,14 @@ impl SkiveEditor {
                                     .px_2()
                                     .py(px(3.))
                                     .rounded(px(4.))
-                                    .bg(rgb(0x242621))
+                                    .bg(rgb(0x141417))
                                     .border_1()
-                                    .border_color(rgb(0x34382F))
+                                    .border_color(rgb(0x2E2E33))
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rgb(0xC9A45C))
+                                    .text_color(rgb(0xFF3B30))
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(0x2D3029)))
+                                    .hover(|s| s.bg(rgb(0x1C1C1F)))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.playback_rate = if this.playback_rate < 0.9 {
                                             1.0
@@ -2238,9 +2238,9 @@ impl SkiveEditor {
         div()
             .h(px(230.))
             .w_full()
-            .bg(rgb(0x171815))
+            .bg(rgb(0x0A0A0B))
             .border_t_1()
-            .border_color(rgb(0x2A2D26))
+            .border_color(rgb(0x1C1C1F))
             .flex()
             .flex_col()
             // 1. Matte Timeline Action Strip (Split, A-B Trim, Delete, Undo, Magnet, Zoom)
@@ -2250,7 +2250,7 @@ impl SkiveEditor {
                     .w_full()
                     .px_4()
                     .border_b_1()
-                    .border_color(rgb(0x252822))
+                    .border_color(rgb(0x161619))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -2365,7 +2365,7 @@ impl SkiveEditor {
                                 div()
                                     .max_w(px(340.))
                                     .text_xs()
-                                    .text_color(rgb(0x9CA3AF))
+                                    .text_color(rgb(0xA1A1AA))
                                     .truncate()
                                     .child(self.status_text.clone()),
                             )
@@ -2392,14 +2392,14 @@ impl SkiveEditor {
                                             .px_2()
                                             .py(px(4.))
                                             .rounded(px(4.))
-                                            .bg(rgb(0x22241F))
+                                            .bg(rgb(0x121214))
                                             .border_1()
-                                            .border_color(rgb(0x32352D))
+                                            .border_color(rgb(0x27272A))
                                             .text_xs()
                                             .text_color(if zoom_level > 1.05 {
-                                                rgb(0xC9A45C)
+                                                rgb(0xFF3B30)
                                             } else {
-                                                rgb(0x8F9187)
+                                                rgb(0xA1A1AA)
                                             })
                                             .cursor_pointer()
                                             .on_click(cx.listener(|this, _, _, cx| {
@@ -2436,16 +2436,16 @@ impl SkiveEditor {
                             .id("timeline-empty-dropzone")
                             .size_full()
                             .rounded(px(6.))
-                            .bg(rgb(0x131411))
+                            .bg(rgb(0x060607))
                             .border_1()
                             .border_dashed()
-                            .border_color(rgb(0x30332C))
+                            .border_color(rgb(0x242428))
                             .cursor_pointer()
-                            .hover(|s| s.border_color(rgb(0x767E4A)).bg(rgb(0x191B16)))
+                            .hover(|s| s.border_color(rgb(0x52525B)).bg(rgb(0x0A0A0B)))
                             .drag_over::<ExternalPaths>(|style, _, _, _| {
                                 style
-                                    .border_color(rgb(0x767E4A))
-                                    .bg(rgba(0x5A603722))
+                                    .border_color(rgb(0x52525B))
+                                    .bg(rgba(0xFFFFFF0E))
                             })
                             .on_drop(cx.listener(|this, external: &ExternalPaths, _, cx| {
                                 if let Some(first) = external.paths().first() {
@@ -2462,13 +2462,13 @@ impl SkiveEditor {
                                 div()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rgb(0xC7C9C0))
+                                    .text_color(rgb(0xD4D4D8))
                                     .child("Drop video clip here or click to open"),
                             )
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(0x7B7E74))
+                                    .text_color(rgb(0x71717A))
                                     .child("Timeline ready"),
                             ),
                     )
@@ -2498,15 +2498,15 @@ impl SkiveEditor {
                                     div()
                                         .h(px(24.))
                                         .rounded(px(4.))
-                                        .bg(rgb(0x20221D))
+                                        .bg(rgb(0x111113))
                                         .border_1()
-                                        .border_color(rgb(0x2E312A))
+                                        .border_color(rgb(0x1F1F23))
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .text_xs()
                                         .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(rgb(0xA4AD70))
+                                        .text_color(rgb(0xD4D4D8))
                                         .child("Layer"),
                                 )
                             })
@@ -2514,9 +2514,9 @@ impl SkiveEditor {
                                 div()
                                     .flex_1()
                                     .rounded(px(5.))
-                                    .bg(rgb(0x20221D))
+                                    .bg(rgb(0x111113))
                                     .border_1()
-                                    .border_color(rgb(0x2E312A))
+                                    .border_color(rgb(0x1F1F23))
                                     .flex()
                                     .flex_col()
                                     .items_center()
@@ -2526,13 +2526,13 @@ impl SkiveEditor {
                                         div()
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(rgb(0xD4DBB2))
+                                            .text_color(rgb(0xFFFFFF))
                                             .child("Video"),
                                     )
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(rgb(0x83867C))
+                                            .text_color(rgb(0x71717A))
                                             .child("Audio"),
                                     ),
                             ),
@@ -2557,7 +2557,7 @@ impl SkiveEditor {
                                     .children(time_labels.into_iter().map(|lbl| {
                                         div()
                                             .text_xs()
-                                            .text_color(rgb(0x7C8496))
+                                            .text_color(rgb(0x71717A))
                                             .child(lbl)
                                     })),
                             )
@@ -2599,9 +2599,9 @@ impl SkiveEditor {
                                                 window.paint_quad(quad(
                                                     bounds,
                                                     px(6.),
-                                                    rgb(0x121310),
+                                                    rgb(0x040405),
                                                     px(1.),
-                                                    rgb(0x2A2D26),
+                                                    rgb(0x1C1C1F),
                                                     Default::default(),
                                                 ));
 
@@ -2619,21 +2619,21 @@ impl SkiveEditor {
                                                                 origin: point(ox + w * af, oy),
                                                                 size: size(w * (bf - af), h),
                                                             },
-                                                            rgba(0x5A60372A),
+                                                            rgba(0xFFFFFF12),
                                                         ));
                                                         window.paint_quad(fill(
                                                             Bounds {
                                                                 origin: point(ox + w * af, oy),
                                                                 size: size(px(2.), h),
                                                             },
-                                                            rgb(0x8E975B),
+                                                            rgb(0xA1A1AA),
                                                         ));
                                                         window.paint_quad(fill(
                                                             Bounds {
                                                                 origin: point(ox + w * bf - px(2.), oy),
                                                                 size: size(px(2.), h),
                                                             },
-                                                            rgb(0x8E975B),
+                                                            rgb(0xA1A1AA),
                                                         ));
                                                     }
                                                 }
@@ -2645,7 +2645,7 @@ impl SkiveEditor {
                                                         origin: point(ox, oy + ruler_h),
                                                         size: size(w, px(1.)),
                                                     },
-                                                    rgb(0x262923),
+                                                    rgb(0x18181B),
                                                 ));
                                                 let ticks = (36.0 * zoom_level.sqrt()).round() as usize;
                                                 let ticks = ticks.clamp(36, 96);
@@ -2659,7 +2659,7 @@ impl SkiveEditor {
                                                             origin: point(tx, oy + ruler_h - th),
                                                             size: size(px(1.), th),
                                                         },
-                                                        if major { rgb(0x63665E) } else { rgb(0x2D3029) },
+                                                        if major { rgb(0x52525B) } else { rgb(0x1C1C1F) },
                                                     ));
                                                 }
 
@@ -2685,7 +2685,7 @@ impl SkiveEditor {
                                                                 size: size(px(3.), px(5.)),
                                                             },
                                                             px(1.),
-                                                            rgb(0x9BA468),
+                                                            rgb(0xD4D4D8),
                                                             px(0.),
                                                             gpui::transparent_black(),
                                                             Default::default(),
@@ -2724,7 +2724,7 @@ impl SkiveEditor {
                                                             bg_c,
                                                             px(1.5),
                                                             if ov.group_id.is_some() {
-                                                                rgb(0x9BA468)
+                                                                rgb(0xD4D4D8)
                                                             } else {
                                                                 rgb(ov.accent_rgb)
                                                             },
@@ -2904,7 +2904,7 @@ impl SkiveEditor {
                                                     } else if is_sel {
                                                         rgb(clip.accent_rgb)
                                                     } else {
-                                                        rgb(0x2B3245)
+                                                        rgb(0x1C1C1F)
                                                     };
                                                     window.paint_quad(quad(
                                                         Bounds {
@@ -2928,7 +2928,7 @@ impl SkiveEditor {
                                                             size: size(gw, px(4.)),
                                                         },
                                                         px(2.),
-                                                        rgb(0x9BA468),
+                                                        rgb(0xD4D4D8),
                                                         px(0.),
                                                         gpui::transparent_black(),
                                                         Default::default(),
@@ -2970,7 +2970,7 @@ impl SkiveEditor {
                                                                 origin: point(sx - px(1.), oy),
                                                                 size: size(px(2.), h),
                                                             },
-                                                            rgb(0x9BA468),
+                                                            rgb(0xD4D4D8),
                                                         ));
                                                     }
                                                 }
@@ -2989,14 +2989,14 @@ impl SkiveEditor {
                                                             size: size(w * sb_width, px(4.)),
                                                         },
                                                         px(2.),
-                                                        rgb(0x474B41),
+                                                        rgb(0x2E2E33),
                                                         px(0.),
                                                         gpui::transparent_black(),
                                                         Default::default(),
                                                     ));
                                                 }
 
-                                                // Brushed Brass Playhead Beam + Hardware Cap
+                                                // Signal Red Playhead Beam + Cap (ABC Studio Monochrome)
                                                 let ph_frac = t_to_frac(playhead);
                                                 if (-0.01..=1.01).contains(&ph_frac) {
                                                     let ph_x = ox + w * ph_frac.clamp(0.0, 1.0);
@@ -3005,7 +3005,7 @@ impl SkiveEditor {
                                                             origin: point(ph_x - px(1.), oy),
                                                             size: size(px(2.), h),
                                                         },
-                                                        rgb(0xC9A45C),
+                                                        rgb(0xFF3B30),
                                                     ));
                                                     window.paint_quad(quad(
                                                         Bounds {
@@ -3013,9 +3013,9 @@ impl SkiveEditor {
                                                             size: size(px(10.), px(9.)),
                                                         },
                                                         px(2.),
-                                                        rgb(0xC9A45C),
+                                                        rgb(0xFF3B30),
                                                         px(1.),
-                                                        rgb(0xE2C483),
+                                                        rgb(0xFF6961),
                                                         Default::default(),
                                                     ));
                                                 }
@@ -3043,25 +3043,25 @@ fn icon_only_btn(
         .rounded(px(4.))
         .cursor_pointer()
         .bg(if active {
-            rgba(0x5A603744)
+            rgba(0xFFFFFF1C)
         } else {
-            rgb(0x22241F)
+            rgb(0x121214)
         })
         .border_1()
         .border_color(if active {
-            rgb(0x767E4A)
+            rgb(0x52525B)
         } else {
-            rgb(0x30332C)
+            rgb(0x242428)
         })
-        .hover(|s| s.bg(rgb(0x2B2E27)))
+        .hover(|s| s.bg(rgb(0x18181B)))
         .flex()
         .items_center()
         .justify_center()
         .on_click(on_click)
         .child(svg().path(icon_path).size(px(14.)).text_color(if active {
-            rgb(0xD4DBB2)
+            rgb(0xFFFFFF)
         } else {
-            rgb(0xC7C9C0)
+            rgb(0xD4D4D8)
         }))
 }
 
@@ -3079,34 +3079,34 @@ fn icon_label_btn(
         .rounded(px(4.))
         .cursor_pointer()
         .bg(if accent {
-            rgba(0x5A603744)
+            rgba(0xFFFFFF1C)
         } else {
-            rgb(0x22241F)
+            rgb(0x121214)
         })
         .border_1()
         .border_color(if accent {
-            rgb(0x767E4A)
+            rgb(0x52525B)
         } else {
-            rgb(0x30332C)
+            rgb(0x242428)
         })
-        .hover(|s| s.bg(rgb(0x2B2E27)))
+        .hover(|s| s.bg(rgb(0x18181B)))
         .flex()
         .items_center()
         .gap_1p5()
         .on_click(on_click)
         .child(svg().path(icon_path).size(px(13.)).text_color(if accent {
-            rgb(0xD4DBB2)
+            rgb(0xFFFFFF)
         } else {
-            rgb(0xC7C9C0)
+            rgb(0xD4D4D8)
         }))
         .child(
             div()
                 .text_xs()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(if accent {
-                    rgb(0xF3F4EC)
+                    rgb(0xFFFFFF)
                 } else {
-                    rgb(0xD6D7CF)
+                    rgb(0xE4E4E7)
                 })
                 .child(label),
         )
@@ -3125,17 +3125,17 @@ fn compact_transport_btn(
         .rounded(px(4.))
         .cursor_pointer()
         .bg(if active {
-            rgba(0x5A603748)
+            rgba(0xFFFFFF22)
         } else {
-            rgb(0x22241F)
+            rgb(0x121214)
         })
         .border_1()
         .border_color(if active {
-            rgb(0x767E4A)
+            rgb(0x52525B)
         } else {
-            rgb(0x30332C)
+            rgb(0x242428)
         })
-        .hover(|s| s.bg(rgb(0x2B2E27)))
+        .hover(|s| s.bg(rgb(0x18181B)))
         .flex()
         .items_center()
         .justify_center()
@@ -3145,9 +3145,9 @@ fn compact_transport_btn(
                 .text_xs()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(if active {
-                    rgb(0xD4DBB2)
+                    rgb(0xFFFFFF)
                 } else {
-                    rgb(0xC7C9C0)
+                    rgb(0xD4D4D8)
                 })
                 .child(label),
         )
@@ -3165,11 +3165,11 @@ fn skip_pill_btn(
         .px_2()
         .h(px(28.))
         .rounded(px(4.))
-        .bg(rgb(0x242621))
+        .bg(rgb(0x141417))
         .border_1()
-        .border_color(rgb(0x32352D))
+        .border_color(rgb(0x27272A))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(0x2D3029)))
+        .hover(|s| s.bg(rgb(0x1C1C1F)))
         .flex()
         .items_center()
         .gap_1()
@@ -3179,17 +3179,17 @@ fn skip_pill_btn(
                 svg()
                     .path(icon_path)
                     .size(px(12.))
-                    .text_color(rgb(0xC7C9C0)),
+                    .text_color(rgb(0xD4D4D8)),
             )
-            .child(div().text_xs().text_color(rgb(0xE5E5DF)).child(label))
+            .child(div().text_xs().text_color(rgb(0xFFFFFF)).child(label))
         })
         .when(!icon_first, |el| {
-            el.child(div().text_xs().text_color(rgb(0xE5E5DF)).child(label))
+            el.child(div().text_xs().text_color(rgb(0xFFFFFF)).child(label))
                 .child(
                     svg()
                         .path(icon_path)
                         .size(px(12.))
-                        .text_color(rgb(0xC7C9C0)),
+                        .text_color(rgb(0xD4D4D8)),
                 )
         })
 }
@@ -3207,19 +3207,19 @@ fn rail_tab_btn(
         .rounded(px(5.))
         .cursor_pointer()
         .bg(if active {
-            rgba(0x5A603744)
+            rgba(0xFFFFFF1C)
         } else {
             gpui::transparent_black().into()
         })
-        .hover(|s| s.bg(rgb(0x22241F)))
+        .hover(|s| s.bg(rgb(0x121214)))
         .flex()
         .items_center()
         .justify_center()
         .on_click(on_click)
         .child(svg().path(icon_path).size(px(16.)).text_color(if active {
-            rgb(0xD4DBB2)
+            rgb(0xFFFFFF)
         } else {
-            rgb(0x83867C)
+            rgb(0x71717A)
         }))
 }
 
@@ -3343,8 +3343,8 @@ impl Render for SkiveEditor {
                 }
             }))
             .size_full()
-            .bg(rgb(0x111210))
-            .text_color(rgb(0xE5E5DF))
+            .bg(rgb(0x000000))
+            .text_color(rgb(0xFFFFFF))
             .flex()
             .flex_col()
             .child(self.render_header(cx))
