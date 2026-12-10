@@ -31,10 +31,10 @@ pub fn decode_bytes_to_render_image(bytes: &[u8]) -> Result<(Arc<RenderImage>, u
 
 /// Strictly bounded LRU frame cache so scrubbing long 4K videos never leaks RAM or GPU VRAM.
 /// Enforces BOTH a frame-count ceiling and a hard 48 MiB decoded byte budget.
-pub const MAX_CACHED_FRAMES: usize = 24;
-pub const MAX_FRAME_CACHE_BYTES: usize = 48 * 1024 * 1024;
+pub const MAX_CACHED_FRAMES: usize = 10;
+pub const MAX_FRAME_CACHE_BYTES: usize = 20 * 1024 * 1024;
 pub const MAX_STRIP_THUMBS: usize = 16;
-pub const LIVE_RING_CAPACITY: usize = 4;
+pub const LIVE_RING_CAPACITY: usize = 2;
 
 pub struct BoundedFrameCache {
     entries: VecDeque<(i64, Arc<RenderImage>, usize)>,
@@ -354,6 +354,10 @@ impl LiveVideoStream {
             cmd.args([
                 "-loglevel",
                 "error",
+                "-hwaccel",
+                "auto",
+                "-threads",
+                "2",
                 "-ss",
                 &format!("{:.3}", start_secs.max(0.0)),
                 "-i",
@@ -1494,7 +1498,7 @@ pub fn extract_frame_bytes(video_path: &Path, time_secs: f64) -> Result<(ImageFo
         let mut cmd = Command::new(ffmpeg);
         configure_no_window(&mut cmd);
         let out = cmd
-            .args(["-loglevel", "error", "-ss"])
+            .args(["-loglevel", "error", "-threads", "2", "-ss"])
             .arg(format!("{:.3}", time_secs.max(0.0)))
             .arg("-i")
             .arg(video_path)
@@ -1502,7 +1506,7 @@ pub fn extract_frame_bytes(video_path: &Path, time_secs: f64) -> Result<(ImageFo
                 "-frames:v",
                 "1",
                 "-vf",
-                "scale=1280:-2",
+                "scale=960:-2:flags=fast_bilinear",
                 "-f",
                 "image2pipe",
                 "-vcodec",
@@ -1957,7 +1961,250 @@ fn run_macos_native_export(
 }
 
 /// Multi-clip timeline concat exporter: stitches split, ripple-deleted, and drag-and-drop reordered
-/// clips together in exact timeline order (lossless stream-copy concat OR H.264/HEVC transcode)!
+#[derive(Clone, Copy)]
+struct VideoEncoderProfile {
+    codec: &'static str,
+    args: &'static [&'static str],
+    label: &'static str,
+}
+
+fn probe_ffmpeg_encoder(ffmpeg: &Path, codec: &str) -> bool {
+    let mut cmd = Command::new(ffmpeg);
+    configure_no_window(&mut cmd);
+    cmd.args([
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=64x64:d=0.04",
+        "-frames:v",
+        "1",
+        "-c:v",
+        codec,
+        "-f",
+        "null",
+        "-",
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .status()
+    .map(|s| s.success())
+    .unwrap_or(false)
+}
+
+/// Auto-detects the fastest working hardware GPU encoder (NVENC / AMF / QuickSync / VideoToolbox)
+/// once per session via a 64x64 1-frame null probe, falling back to thread-capped low-CPU software encoding.
+fn resolve_video_encoder(ffmpeg: &Path, hevc: bool) -> VideoEncoderProfile {
+    static H264_ENC: std::sync::OnceLock<VideoEncoderProfile> = std::sync::OnceLock::new();
+    static HEVC_ENC: std::sync::OnceLock<VideoEncoderProfile> = std::sync::OnceLock::new();
+    let cell = if hevc { &HEVC_ENC } else { &H264_ENC };
+    *cell.get_or_init(|| {
+        let candidates: &[VideoEncoderProfile] = if hevc {
+            if cfg!(target_os = "macos") {
+                &[
+                    VideoEncoderProfile {
+                        codec: "hevc_videotoolbox",
+                        args: &["-c:v", "hevc_videotoolbox", "-q:v", "72", "-tag:v", "hvc1"],
+                        label: "Apple VideoToolbox HEVC GPU",
+                    },
+                    VideoEncoderProfile {
+                        codec: "libx265",
+                        args: &[
+                            "-c:v",
+                            "libx265",
+                            "-preset",
+                            "superfast",
+                            "-crf",
+                            "18",
+                            "-threads",
+                            "4",
+                            "-tag:v",
+                            "hvc1",
+                        ],
+                        label: "FFmpeg Studio HEVC (Low-CPU)",
+                    },
+                ]
+            } else {
+                &[
+                    VideoEncoderProfile {
+                        codec: "hevc_nvenc",
+                        args: &[
+                            "-c:v",
+                            "hevc_nvenc",
+                            "-preset",
+                            "p4",
+                            "-cq",
+                            "18",
+                            "-tag:v",
+                            "hvc1",
+                        ],
+                        label: "NVIDIA NVENC HEVC GPU",
+                    },
+                    VideoEncoderProfile {
+                        codec: "hevc_amf",
+                        args: &[
+                            "-c:v",
+                            "hevc_amf",
+                            "-quality",
+                            "balanced",
+                            "-rc",
+                            "cqp",
+                            "-qp_i",
+                            "18",
+                            "-qp_p",
+                            "18",
+                            "-tag:v",
+                            "hvc1",
+                        ],
+                        label: "AMD AMF HEVC GPU",
+                    },
+                    VideoEncoderProfile {
+                        codec: "hevc_qsv",
+                        args: &[
+                            "-c:v",
+                            "hevc_qsv",
+                            "-preset",
+                            "fast",
+                            "-global_quality",
+                            "18",
+                            "-tag:v",
+                            "hvc1",
+                        ],
+                        label: "Intel QuickSync HEVC GPU",
+                    },
+                    VideoEncoderProfile {
+                        codec: "libx265",
+                        args: &[
+                            "-c:v",
+                            "libx265",
+                            "-preset",
+                            "superfast",
+                            "-crf",
+                            "18",
+                            "-threads",
+                            "4",
+                            "-tag:v",
+                            "hvc1",
+                        ],
+                        label: "FFmpeg Studio HEVC (Low-CPU)",
+                    },
+                ]
+            }
+        } else if cfg!(target_os = "macos") {
+            &[
+                VideoEncoderProfile {
+                    codec: "h264_videotoolbox",
+                    args: &["-c:v", "h264_videotoolbox", "-q:v", "65"],
+                    label: "Apple VideoToolbox H.264 GPU",
+                },
+                VideoEncoderProfile {
+                    codec: "libx264",
+                    args: &[
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "superfast",
+                        "-crf",
+                        "20",
+                        "-threads",
+                        "4",
+                    ],
+                    label: "FFmpeg H.264 (Low-CPU)",
+                },
+            ]
+        } else {
+            &[
+                VideoEncoderProfile {
+                    codec: "h264_nvenc",
+                    args: &["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "20"],
+                    label: "NVIDIA NVENC H.264 GPU",
+                },
+                VideoEncoderProfile {
+                    codec: "h264_amf",
+                    args: &[
+                        "-c:v",
+                        "h264_amf",
+                        "-quality",
+                        "speed",
+                        "-rc",
+                        "cqp",
+                        "-qp_i",
+                        "20",
+                        "-qp_p",
+                        "20",
+                    ],
+                    label: "AMD AMF H.264 GPU",
+                },
+                VideoEncoderProfile {
+                    codec: "h264_qsv",
+                    args: &[
+                        "-c:v",
+                        "h264_qsv",
+                        "-preset",
+                        "veryfast",
+                        "-global_quality",
+                        "20",
+                    ],
+                    label: "Intel QuickSync H.264 GPU",
+                },
+                VideoEncoderProfile {
+                    codec: "libx264",
+                    args: &[
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "superfast",
+                        "-crf",
+                        "20",
+                        "-threads",
+                        "4",
+                    ],
+                    label: "FFmpeg H.264 (Low-CPU)",
+                },
+            ]
+        };
+
+        for &cand in &candidates[..candidates.len() - 1] {
+            if probe_ffmpeg_encoder(ffmpeg, cand.codec) {
+                return cand;
+            }
+        }
+        candidates[candidates.len() - 1]
+    })
+}
+
+fn atomic_temp_path(output_path: &Path) -> PathBuf {
+    let stem = output_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("skive_out");
+    let ext = output_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("mp4");
+    let file_name = format!(".{stem}.skive_tmp_{}.{ext}", std::process::id());
+    output_path
+        .parent()
+        .map(|p| p.join(&file_name))
+        .unwrap_or_else(|| PathBuf::from(file_name))
+}
+
+fn finalize_atomic_output(tmp_path: &Path, final_path: &Path) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = fs::remove_file(final_path);
+    }
+    fs::rename(tmp_path, final_path).with_context(|| {
+        format!(
+            "Failed to finalize exported file at {}",
+            final_path.display()
+        )
+    })
+}
+
+/// clips together in exact timeline order (lossless stream-copy concat OR GPU H.264/HEVC transcode)!
 pub fn export_timeline_clips(
     source_path: &Path,
     output_path: &Path,
@@ -2015,6 +2262,8 @@ pub fn export_timeline_clips(
             let fast_list_file = work_dir.join("fast_concat.txt");
             fs::write(&fast_list_file, fast_list)?;
 
+            let tmp_out = atomic_temp_path(output_path);
+            let _ = fs::remove_file(&tmp_out);
             let mut fast_cmd = Command::new(&ffmpeg);
             configure_no_window(&mut fast_cmd);
             fast_cmd
@@ -2028,12 +2277,13 @@ pub fn export_timeline_clips(
             }
             fast_cmd
                 .args(["-avoid_negative_ts", "make_zero"])
-                .arg(output_path);
+                .arg(&tmp_out);
 
             if let Ok(st) = fast_cmd.output() {
                 if st.status.success()
-                    && fs::metadata(output_path).map(|m| m.len()).unwrap_or(0) > 1024
+                    && fs::metadata(&tmp_out).map(|m| m.len()).unwrap_or(0) > 1024
                 {
+                    finalize_atomic_output(&tmp_out, output_path)?;
                     let _ = fs::remove_dir_all(&work_dir);
                     let elapsed_ms = timer.elapsed().as_millis();
                     let output_bytes = fs::metadata(output_path).map(|m| m.len()).unwrap_or(0);
@@ -2049,6 +2299,7 @@ pub fn export_timeline_clips(
                     });
                 }
             }
+            let _ = fs::remove_file(&tmp_out);
         }
 
         let ext = source_path
@@ -2062,8 +2313,11 @@ pub fn export_timeline_clips(
             let dur = (*end - *start).max(0.05);
             let mut cut_cmd = Command::new(&ffmpeg);
             configure_no_window(&mut cut_cmd);
+            cut_cmd.arg("-y");
+            if preset != ExportPreset::LosslessFast {
+                cut_cmd.args(["-hwaccel", "auto"]);
+            }
             cut_cmd
-                .arg("-y")
                 .arg("-ss")
                 .arg(format!("{:.3}", start.max(0.0)))
                 .arg("-i")
@@ -2079,12 +2333,8 @@ pub fn export_timeline_clips(
                     cut_cmd.args(["-c:a", "copy"]);
                 }
             } else {
-                let vcodec = if preset == ExportPreset::StudioHq {
-                    "libx265"
-                } else {
-                    "libx264"
-                };
-                cut_cmd.args(["-c:v", vcodec, "-preset", "veryfast", "-crf", "20"]);
+                let enc = resolve_video_encoder(&ffmpeg, preset == ExportPreset::StudioHq);
+                cut_cmd.args(enc.args);
                 if muted {
                     cut_cmd.arg("-an");
                 } else {
@@ -2114,23 +2364,27 @@ pub fn export_timeline_clips(
         let list_file = work_dir.join("concat_list.txt");
         fs::write(&list_file, list_body)?;
 
+        let tmp_out = atomic_temp_path(output_path);
+        let _ = fs::remove_file(&tmp_out);
         let mut join_cmd = Command::new(&ffmpeg);
         configure_no_window(&mut join_cmd);
         let st = join_cmd
             .args(["-y", "-f", "concat", "-safe", "0", "-i"])
             .arg(&list_file)
             .args(["-c", "copy"])
-            .arg(output_path)
+            .arg(&tmp_out)
             .output()
             .context("Failed stitching segments")?;
 
         let _ = fs::remove_dir_all(&work_dir);
         if !st.status.success() {
+            let _ = fs::remove_file(&tmp_out);
             bail!(
                 "Multi-clip concat failed: {}",
                 String::from_utf8_lossy(&st.stderr)
             );
         }
+        finalize_atomic_output(&tmp_out, output_path)?;
 
         let elapsed_ms = timer.elapsed().as_millis();
         let output_bytes = fs::metadata(output_path).map(|m| m.len()).unwrap_or(0);
@@ -2205,10 +2459,15 @@ pub fn export_trim(
         }
     });
     if let Some(ffmpeg) = ffmpeg_bin {
-        let mut cmd = Command::new(ffmpeg);
+        let tmp_out = atomic_temp_path(output_path);
+        let _ = fs::remove_file(&tmp_out);
+        let mut cmd = Command::new(&ffmpeg);
         configure_no_window(&mut cmd);
-        cmd.arg("-y")
-            .arg("-ss")
+        cmd.arg("-y");
+        if preset != ExportPreset::LosslessFast {
+            cmd.args(["-hwaccel", "auto"]);
+        }
+        cmd.arg("-ss")
             .arg(format!("{:.3}", start))
             .arg("-i")
             .arg(source_path)
@@ -2227,11 +2486,8 @@ pub fn export_trim(
                 "FFmpeg Zero-Copy Stream Engine"
             }
             ExportPreset::UniversalMp4 => {
-                if cfg!(target_os = "macos") {
-                    cmd.args(["-c:v", "h264_videotoolbox", "-q:v", "65"]);
-                } else {
-                    cmd.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]);
-                }
+                let enc = resolve_video_encoder(&ffmpeg, false);
+                cmd.args(enc.args);
                 if muted {
                     cmd.arg("-an");
                 } else {
@@ -2243,18 +2499,11 @@ pub fn export_trim(
                     ]);
                 }
                 cmd.args(["-movflags", "+faststart"]);
-                if cfg!(target_os = "macos") {
-                    "Apple VideoToolbox H.264 GPU"
-                } else {
-                    "FFmpeg H.264 Fast Transcode"
-                }
+                enc.label
             }
             ExportPreset::StudioHq => {
-                if cfg!(target_os = "macos") {
-                    cmd.args(["-c:v", "hevc_videotoolbox", "-q:v", "72", "-tag:v", "hvc1"]);
-                } else {
-                    cmd.args(["-c:v", "libx265", "-preset", "fast", "-crf", "18"]);
-                }
+                let enc = resolve_video_encoder(&ffmpeg, true);
+                cmd.args(enc.args);
                 if muted {
                     cmd.arg("-an");
                 } else {
@@ -2268,24 +2517,22 @@ pub fn export_trim(
                     ]);
                 }
                 cmd.args(["-movflags", "+faststart"]);
-                if cfg!(target_os = "macos") {
-                    "Apple VideoToolbox HEVC GPU"
-                } else {
-                    "FFmpeg Studio HEVC 4K"
-                }
+                enc.label
             }
         };
 
         let status = cmd
-            .arg(output_path)
+            .arg(&tmp_out)
             .output()
             .context("Failed to execute ffmpeg")?;
         if !status.status.success() {
+            let _ = fs::remove_file(&tmp_out);
             bail!(
                 "FFmpeg export error: {}",
                 String::from_utf8_lossy(&status.stderr)
             );
         }
+        finalize_atomic_output(&tmp_out, output_path)?;
 
         let elapsed_ms = timer.elapsed().as_millis();
         let output_bytes = fs::metadata(output_path).map(|m| m.len()).unwrap_or(0);
@@ -2414,6 +2661,11 @@ mod tests {
         .expect("should lossless-concat 2 split clips");
         assert!(cut_out.exists());
         assert!(receipt.output_bytes > 1024);
+        let tmp_p = atomic_temp_path(&cut_out);
+        assert_eq!(tmp_p.extension().and_then(|s| s.to_str()), Some("mov"));
+        assert!(tmp_p.file_name().unwrap().to_string_lossy().contains(".skive_tmp_"));
+        assert_eq!(MAX_FRAME_CACHE_BYTES, 20 * 1024 * 1024);
+        assert_eq!(LIVE_RING_CAPACITY, 2);
         cleanup_cache_dir();
     }
 }

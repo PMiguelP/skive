@@ -9,7 +9,7 @@ SKIVE is a local-first desktop video editor that combines Avidemux-style zero-re
 * **Instant Lossless Cutting:** Trim and export MP4/MOV/MKV files without re-encoding (`-c copy`), plus GPU H.264 & Studio HEVC export presets.
 * **Pure-Rust MP4 Keyframe Index & Audio Engine:** Parses MP4 `stss`/`stts` boxes in pure Rust (`< 2 ms`) for instant I-frame snapping, paired with an in-process `cpal` + `symphonia` audio engine and real RMS waveforms.
 * **Complete Preview Controls:** `-30s`, `-10s`, Play/Pause, `+10s`, `+30s`, frame stepping, keyframe jump, 1-click A–B trim, Mute/Unmute, interactive Volume slider, and `0.5x / 1x / 2x` playback speed.
-* **Memory-Safe Rust Architecture:** Enforces `#![forbid(unsafe_code)]`, dual-budget 48 MiB LRU GPU frame cache (`cx.drop_image`), capped filmstrip thumbnails, zero-copy `Arc<[f32]>` waveforms, and `Drop`-safe media workers.
+* **Memory-Safe Rust Architecture:** Enforces `#![forbid(unsafe_code)]`, dual-budget 20 MiB LRU GPU frame cache (`cx.drop_image`), 2-frame playback ring, capped filmstrip thumbnails, zero-copy `Arc<[f32]>` waveforms, and `Drop`-safe media workers.
 * **Optional Auto-Updater:** Checks GitHub Releases over HTTPS and only downloads official release binaries from `https://github.com/PMiguelP/skive/releases`.
 
 ## Building from Source

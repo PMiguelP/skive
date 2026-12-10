@@ -18,7 +18,7 @@ Every contribution (human or agent) must uphold these invariants.
 
 ### GPU VRAM & `RenderImage` Lifecycle (Critical)
 - **Always call `cx.drop_image(old_img, window)`** whenever replacing, evicting, or clearing an `Arc<RenderImage>` that may have been uploaded to GPUI's GPU sprite atlas. Dropping `Arc<RenderImage>` alone does **not** immediately evict its atlas tile.
-- **Dual-budget frame caching:** Bound `BoundedFrameCache` by **both** frame count (`MAX_CACHED_FRAMES`) and total decoded bytes (`MAX_FRAME_CACHE_BYTES`, e.g., 48 MiB). Evict LRU entries before inserting new frames.
+- **Dual-budget frame caching:** Bound `BoundedFrameCache` by **both** frame count (`MAX_CACHED_FRAMES = 10`) and total decoded bytes (`MAX_FRAME_CACHE_BYTES = 20 MiB`). Evict LRU entries before inserting new frames.
 - **Lightweight filmstrip thumbnails:** Keep timeline filmstrip thumbnails strictly capped (`MAX_STRIP_THUMBS`, ~160×90 BGRA, < 2 MiB total VRAM) and call `cx.drop_image` on media reload.
 
 ### Heap Allocation & Real-Time Hot Paths
@@ -26,7 +26,7 @@ Every contribution (human or agent) must uphold these invariants.
   - In `src/audio.rs` (`NativeAudioEngine`), hoist scratch buffers (`resampled: Vec<f32>`, `SampleBuffer`) outside the decode loop and call `.clear()` to reuse capacity. Never allocate inside the `cpal` real-time audio callback.
   - In `src/timeline.rs`, share immutable bulk data via `Arc<[f32]>` (waveforms), `Arc<[f64]>` (keyframes), and `SharedString` (labels) so 120 Hz renders and Undo snapshots do zero deep copies.
   - Use `VecDeque` for FIFO queues and bounded undo stacks (`O(1)` front eviction) and `SmallVec` for tiny fixed-upper-bound collections (ruler labels, selection lists).
-- **Bounded playback ring buffer with backpressure:** `LiveVideoStream` must use a strictly bounded frame queue (e.g., 4 frames max) with producer backpressure so background decoders never race ahead and waste RAM/CPU decoding dropped frames.
+- **Bounded playback ring buffer with backpressure:** `LiveVideoStream` must use a strictly bounded frame queue (`LIVE_RING_CAPACITY = 2` frames max) with producer backpressure and `-hwaccel auto -threads 2` so background decoders never race ahead or spike RAM/CPU.
 
 ---
 

@@ -438,7 +438,7 @@
     <section class="hero">
       <div class="hero-top mono">
         <span><span class="live-dot"></span>100% SAFE RUST + GPUI &mdash; DIRECTX 11 &amp; METAL</span>
-        <span>ZERO RE-ENCODE &middot; 48 MIB VRAM CAP &middot; RELEASE <strong id="site-version" style="color:#ffffff;">v0.2.4</strong></span>
+        <span>ZERO RE-ENCODE &middot; 20 MIB VRAM CAP &middot; RELEASE <strong id="site-version" style="color:#ffffff;">v0.2.4</strong></span>
       </div>
       <h1>CUT WITHOUT BLOAT.<br/><span>INSTANT LOSSLESS.<br/>120HZ NATIVE GPU.</span></h1>
       <div class="hero-grid">
@@ -472,7 +472,7 @@
             </div>
             <div class="stage-beam" id="mock-beam"></div>
             <div style="font-size:0.95rem;font-weight:700;letter-spacing:0.04em;">4K60 H.264 &mdash; INSTANT SCRUB &amp; ZERO-COPY STREAM CUT</div>
-            <div class="mono" style="font-size:0.74rem;color:#a1a1aa;">PURE-RUST STSS/STTS INDEX (&lt; 2 MS) &middot; 48 MIB BOUNDED GPU CACHE &middot; CPAL + SYMPHONIA AUDIO</div>
+            <div class="mono" style="font-size:0.74rem;color:#a1a1aa;">PURE-RUST STSS/STTS INDEX (&lt; 2 MS) &middot; 20 MIB BOUNDED GPU CACHE &middot; CPAL + SYMPHONIA AUDIO</div>
           </div>
 
           <div class="transport-row mono">
@@ -528,8 +528,8 @@
         </div>
         <div class="cell">
           <div class="cell-num mono">03 / STRICT VRAM CAP</div>
-          <h3>48 MiB Bounded LRU Cache</h3>
-          <p>Dual-budget GPU frame cache with explicit <code>cx.drop_image</code> atlas eviction, capped filmstrip thumbnails, and a 4-frame backpressure playback ring.</p>
+          <h3>20 MiB Bounded LRU Cache</h3>
+          <p>Dual-budget GPU frame cache with explicit <code>cx.drop_image</code> atlas eviction, capped filmstrip thumbnails, and a 2-frame backpressure playback ring.</p>
         </div>
         <div class="cell">
           <div class="cell-num mono">04 / MASTER CLOCK</div>
@@ -575,7 +575,7 @@
             </tr>
             <tr>
               <td>VRAM / RAM Cap (4K Scrub)</td>
-              <td class="win">48 MiB Strict Bounded LRU</td>
+              <td class="win">20 MiB Strict Bounded LRU</td>
               <td class="lose">950 &ndash; 1,800 MB</td>
               <td>140 MB</td>
             </tr>
@@ -710,8 +710,8 @@
     let releaseMeta = {
       version: 'v0.2.4',
       repo: 'PMiguelP/skive',
-      windows_url: 'https://github.com/PMiguelP/skive/releases/download/v0.2.3/skive-v0.2.3-windows-x64.exe',
-      macos_url: 'https://github.com/PMiguelP/skive/releases/download/v0.2.3/skive-v0.2.3-macos.zip'
+      windows_url: 'https://github.com/PMiguelP/skive/releases/download/v0.2.4/skive-v0.2.4-windows-x64.exe',
+      macos_url: 'https://github.com/PMiguelP/skive/releases/download/v0.2.4/skive-v0.2.4-macos.zip'
     };
 
     function applyVersionMeta(data) {
@@ -750,7 +750,7 @@
     loadVersionMeta();
 
     function startDownload(os) {
-      const ver = releaseMeta.version || 'v0.2.3';
+      const ver = releaseMeta.version || 'v0.2.4';
       if (os === 'windows' && releaseMeta.windows_url) {
         window.location.href = releaseMeta.windows_url;
         return;
